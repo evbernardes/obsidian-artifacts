@@ -21,7 +21,7 @@ The ribbon icon opens the Artifacts pane. A toggle at the top switches between *
 | Artifacts action | Does |
 | --- | --- |
 | New | Pick a template, fill its form, generate |
-| Import | Paste HTML, pick a file, or fetch a URL |
+| Import | Paste HTML, pick or drop a file, or fetch a URL |
 | Update | Open the chat of the artifact viewed last |
 
 Click an artifact to open it. Its pencil button, also in the artifact's toolbar, renames its note and folder. Its trash button deletes it with all its versions, after asking.
@@ -94,7 +94,7 @@ Themes:
 | `required` | Generate refuses while it is empty |
 | `max` | Characters kept from a `file`, 200,000 by default |
 
-A `file` field takes a PDF, Markdown, text, TeX or HTML file from the computer or the vault and puts its text in the prompt as `{{key}}`. It also gives `{{key_name}}`, `{{key_length}}` and `{{key_cut}}`, true when the text was cut to `max`. The artifact's note keeps the prompt with a placeholder instead of the text. A scanned PDF has no text to read.
+A `file` field takes a PDF, Markdown, text, TeX or HTML file from the computer or the vault, picked or dropped on the field, and puts its text in the prompt as `{{key}}`. It also gives `{{key_name}}`, `{{key_length}}` and `{{key_cut}}`, true when the text was cut to `max`. The artifact's note keeps the prompt with a placeholder instead of the text. A scanned PDF has no text to read.
 
 `lines` and `checks` become lists: loop over them with `{{#key}}…{{/key}}`, and test them with `{{#key.length}}`. A text field works as a condition too: `{{#goal}}…{{/goal}}` shows only when it is filled.
 

@@ -16,7 +16,7 @@ import {
 } from "../core/template";
 import { pick } from "./pickers";
 import { errorMessage } from "./progress";
-import { chooseFile, SOURCE_EXTENSIONS, textOf, textOfVaultFile } from "./source";
+import { chooseFile, dropFiles, SOURCE_EXTENSIONS, textOf, textOfVaultFile } from "./source";
 
 export interface FormResult {
   values: FormValues;
@@ -214,6 +214,13 @@ export class TemplateFormModal extends Modal {
       show();
       this.changed();
     };
+    dropFiles(row, SOURCE_EXTENSIONS, {
+      file: (f) => void load(f.name, async () => textOf(f.name, await f.arrayBuffer())),
+      reject: (name) => {
+        errorEl.setText(`${name}: not one of ${SOURCE_EXTENSIONS.join(", ")}`);
+        errorEl.show();
+      },
+    });
 
     fromDisk.addEventListener("click", async () => {
       const file = await chooseFile();

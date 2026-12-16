@@ -43,6 +43,37 @@ export async function textOfVaultFile(app: App, file: TFile): Promise<string> {
   return textOf(file.name, await app.vault.readBinary(file));
 }
 
+export interface DropHandlers {
+  /** A file from the computer. */
+  file: (file: File) => void;
+  /** An extension not in accept: receives the name for the error. */
+  reject: (name: string) => void;
+}
+
+/** Takes the first file dropped on el, when its extension is in accept; other drags (text) pass through. */
+export function dropFiles(el: HTMLElement, accept: string[], handlers: DropHandlers): void {
+  const accepted = (name: string) => accept.includes(name.split(".").pop()?.toLowerCase() ?? "");
+  const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+  const unmark = () => el.removeClass("is-drop-target");
+  el.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    el.addClass("is-drop-target");
+  });
+  el.addEventListener("dragleave", (event) => {
+    if (!el.contains(event.relatedTarget as Node | null)) unmark();
+  });
+  el.addEventListener("drop", (event) => {
+    unmark();
+    const file = event.dataTransfer?.files[0];
+    if (!file) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (accepted(file.name)) handlers.file(file);
+    else handlers.reject(file.name);
+  });
+}
+
 /** Asks for a file from the computer; null when none is picked. */
 export function chooseFile(): Promise<File | null> {
   return new Promise((resolve) => {

@@ -2,6 +2,7 @@
 import { Modal, requestUrl, Setting } from "obsidian";
 import type ArtifactsPlugin from "../main";
 import { errorMessage } from "./progress";
+import { dropFiles } from "./source";
 
 export interface ImportResult {
   name: string;
@@ -81,6 +82,24 @@ export class ImportModal extends Modal {
       errorEl.setText(message);
       errorEl.show();
     };
+    const readFile = async (name: string, read: () => Promise<string>) => {
+      try {
+        this.html = await read();
+        this.fileName = name;
+        textarea.value = this.html;
+        if (!this.name) {
+          this.name = name.replace(/\.html?$/i, "");
+          nameInput.value = this.name;
+        }
+        update();
+      } catch (error) {
+        fail(`Reading ${name} failed: ${errorMessage(error)}`);
+      }
+    };
+    dropFiles(this.modalEl, ["html", "htm"], {
+      file: (f) => void readFile(f.name, () => f.text()),
+      reject: (name) => fail(`${name} is not an HTML file`),
+    });
 
     new Setting(contentEl).setName("Link").addText((t) => {
       t.setPlaceholder("https://…").onChange((v) => {
@@ -111,21 +130,9 @@ export class ImportModal extends Modal {
     new Setting(contentEl).setName("File").addButton((b) =>
       b.setButtonText("Choose…").onClick(() => {
         const input = createEl("input", { type: "file", attr: { accept: ".html,.htm,text/html" } });
-        input.addEventListener("change", async () => {
+        input.addEventListener("change", () => {
           const file = input.files?.[0];
-          if (!file) return;
-          try {
-            this.html = await file.text();
-            this.fileName = file.name;
-            textarea.value = this.html;
-            if (!this.name) {
-              this.name = file.name.replace(/\.html?$/i, "");
-              nameInput.value = this.name;
-            }
-            update();
-          } catch (error) {
-            fail(`Reading ${file.name} failed: ${errorMessage(error)}`);
-          }
+          if (file) void readFile(file.name, () => file.text());
         });
         input.click();
       }),
