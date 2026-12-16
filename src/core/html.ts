@@ -26,3 +26,23 @@ export function extractHtml(reply: string): Extracted {
   if (/```html/i.test(reply)) return { html: null, problem: "the reply's code block is not closed" };
   return { html: null, problem: "the reply has no HTML document" };
 }
+
+// In a srcdoc frame "#id" resolves against Obsidian's own address, so following it
+// would blank the page; a web link without a target would load inside the frame.
+const LINK_SCRIPT = `<script>
+addEventListener("click", (event) => {
+  const link = event.target.closest?.("a[href]");
+  if (!link || event.defaultPrevented) return;
+  const href = link.getAttribute("href");
+  if (href.startsWith("#")) {
+    event.preventDefault();
+    if (location.hash !== href) location.hash = href;
+    else document.getElementById(href.slice(1))?.scrollIntoView();
+  } else if (/^(https?|mailto):/i.test(href)) link.target = "_blank";
+});
+</script>`;
+
+/** The page as the frame shows it, with its links made to work there. */
+export function frameHtml(html: string): string {
+  return `${html}\n${LINK_SCRIPT}`;
+}

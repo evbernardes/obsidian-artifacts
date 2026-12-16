@@ -3,6 +3,7 @@
 import { FileSystemAdapter, ItemView, Platform, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { type ArtifactMeta, type ArtifactVersion, baseOf } from "../core/artifact";
 import { lineDiff } from "../core/diff";
+import { frameHtml } from "../core/html";
 import type ArtifactsPlugin from "../main";
 import { preflight } from "../ui/preflight";
 import { errorMessage, ProgressBox } from "../ui/progress";
@@ -22,7 +23,7 @@ export function frame(parent: HTMLElement, html: string): HTMLIFrameElement {
   const el = parent.createEl("iframe", { cls: "artifacts-frame" });
   el.setAttribute("sandbox", SANDBOX);
   el.setAttribute("allow", "clipboard-write");
-  el.srcdoc = html;
+  el.srcdoc = frameHtml(html);
   return el;
 }
 
