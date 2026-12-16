@@ -12,6 +12,7 @@ import { confirm, pick } from "./ui/pickers";
 import { preflight } from "./ui/preflight";
 import { errorMessage } from "./ui/progress";
 import { ArtifactsSettingTab } from "./ui/settingsTab";
+import { TemplateEditorModal } from "./ui/templateEditor";
 import { ARTIFACT_VIEW, ArtifactView } from "./views/artifactView";
 import { BROWSER_VIEW, BrowserView } from "./views/browserView";
 
@@ -181,12 +182,19 @@ export default class ArtifactsPlugin extends Plugin {
     if (view instanceof BrowserView) await view.show("templates");
   }
 
+  /** The form editor, or the note itself when the form can't show it. */
   async editTemplate(file: TFile) {
     try {
-      await this.app.workspace.getLeaf("tab").openFile(file);
+      const editor = await TemplateEditorModal.load(this, file);
+      if (editor) editor.open();
+      else await this.openNote(file);
     } catch (error) {
       this.notify(`Could not open the template: ${errorMessage(error)}`);
     }
+  }
+
+  async openNote(file: TFile) {
+    await this.app.workspace.getLeaf("tab").openFile(file);
   }
 
   async newTemplate() {

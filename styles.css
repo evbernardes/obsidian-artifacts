@@ -60,6 +60,14 @@
 .artifacts-item button.clickable-icon { flex: none; box-shadow: none; }
 .artifacts-item.is-broken .artifacts-item-meta { color: var(--text-error); }
 
+/* Template editor */
+.artifacts-row { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); margin-bottom: 6px; padding: 0 8px; }
+.artifacts-row summary { display: flex; align-items: center; gap: 4px; cursor: pointer; padding: 4px 0; font-size: var(--font-ui-small); }
+.artifacts-row summary span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifacts-row[open] summary { margin-bottom: 8px; }
+.artifacts-row-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); column-gap: 10px; }
+.artifacts-field textarea.artifacts-body-text { min-height: 50vh; font-family: var(--font-monospace); font-size: var(--font-ui-small); }
+
 /* Artifact view */
 .artifacts-view { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; container-type: inline-size; }
 .artifacts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--background-modifier-border); }
