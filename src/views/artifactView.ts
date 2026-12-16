@@ -19,10 +19,16 @@ const MODES: Array<[Mode, string]> = [
 
 const SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
 
+function isDark(el: HTMLElement): boolean {
+  return el.ownerDocument.body.hasClass("theme-dark");
+}
+
 export function frame(parent: HTMLElement, html: string): HTMLIFrameElement {
   const el = parent.createEl("iframe", { cls: "artifacts-frame" });
   el.setAttribute("sandbox", SANDBOX);
   el.setAttribute("allow", "clipboard-write");
+  // the frame's prefers-color-scheme follows this, not the OS setting
+  el.style.colorScheme = isDark(parent) ? "dark" : "light";
   el.srcdoc = frameHtml(html);
   return el;
 }
@@ -43,6 +49,7 @@ export class ArtifactView extends ItemView {
   private messages!: HTMLElement;
   private progress: ProgressBox | null = null;
   private renderToken = 0;
+  private dark = false;
 
   constructor(leaf: WorkspaceLeaf, private plugin: ArtifactsPlugin) {
     super(leaf);
@@ -98,6 +105,15 @@ export class ArtifactView extends ItemView {
     observer.observe(this.chat);
     this.register(() => observer.disconnect());
     this.registerEvent(this.app.workspace.on("layout-change", () => this.clearStatusBar()));
+    this.registerEvent(
+      this.app.workspace.on("css-change", () => {
+        if (isDark(this.contentEl) !== this.dark) {
+          this.dark = !this.dark;
+          void this.renderStage();
+        }
+      }),
+    );
+    this.dark = isDark(this.contentEl);
   }
 
   /** Obsidian's status bar floats over the bottom right of the window: keeps the composer above it. */
