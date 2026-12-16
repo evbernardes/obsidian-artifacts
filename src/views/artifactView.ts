@@ -1,0 +1,334 @@
+// One artifact: its page in a sandboxed frame, the changes between versions,
+// and a chat that asks a connection for a new version.
+import { FileSystemAdapter, ItemView, Platform, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { type ArtifactMeta, type ArtifactVersion, baseOf } from "../core/artifact";
+import { lineDiff } from "../core/diff";
+import type ArtifactsPlugin from "../main";
+import { preflight } from "../ui/preflight";
+import { errorMessage, ProgressBox } from "../ui/progress";
+
+export const ARTIFACT_VIEW = "artifacts-artifact";
+
+type Mode = "page" | "changes" | "compare";
+const MODES: Array<[Mode, string]> = [
+  ["page", "Page"],
+  ["changes", "Changes"],
+  ["compare", "Before / after"],
+];
+
+const SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
+
+export function frame(parent: HTMLElement, html: string): HTMLIFrameElement {
+  const el = parent.createEl("iframe", { cls: "artifacts-frame" });
+  el.setAttribute("sandbox", SANDBOX);
+  el.setAttribute("allow", "clipboard-write");
+  el.srcdoc = html;
+  return el;
+}
+
+export class ArtifactView extends ItemView {
+  /** Shared by every artifact view and kept when switching artifacts. */
+  static mode: Mode = "page";
+  static chatOpen = false;
+  static connectionId = "";
+
+  private path = "";
+  private meta: ArtifactMeta | null = null;
+  private selected = 0;
+  private toolbar!: HTMLElement;
+  private body!: HTMLElement;
+  private stage!: HTMLElement;
+  private chat!: HTMLElement;
+  private messages!: HTMLElement;
+  private progress: ProgressBox | null = null;
+  private renderToken = 0;
+
+  constructor(leaf: WorkspaceLeaf, private plugin: ArtifactsPlugin) {
+    super(leaf);
+  }
+
+  getViewType() {
+    return ARTIFACT_VIEW;
+  }
+
+  getDisplayText() {
+    return this.meta?.name ?? "Artifact";
+  }
+
+  getIcon() {
+    return "layout-template";
+  }
+
+  getState() {
+    return { path: this.path, version: this.selected };
+  }
+
+  async setState(state: { path?: string; version?: number; chat?: boolean }, result: ViewStateResult) {
+    if (state.path && state.path !== this.path) {
+      this.path = state.path;
+      this.selected = 0;
+    }
+    if (state.version) this.selected = state.version;
+    if (state.chat) ArtifactView.chatOpen = true;
+    this.refresh();
+    await super.setState(state, result);
+  }
+
+  async onOpen() {
+    this.contentEl.addClass("artifacts-view");
+    this.toolbar = this.contentEl.createDiv("artifacts-toolbar");
+    this.body = this.contentEl.createDiv("artifacts-body");
+    this.stage = this.body.createDiv("artifacts-stage");
+    this.chat = this.body.createDiv("artifacts-chat");
+    this.registerEvent(
+      this.app.metadataCache.on("changed", (file) => {
+        if (file.path === this.path) this.refresh();
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        if (oldPath === this.path) {
+          this.path = file.path;
+          this.refresh();
+        }
+      }),
+    );
+  }
+
+  /** Re-reads the note; the metadata cache may not have it yet right after creation. */
+  private refresh() {
+    if (!this.toolbar) return;
+    this.meta = this.plugin.store.getArtifact(this.path);
+    const versions = this.meta?.versions ?? [];
+    if (!versions.some((v) => v.version === this.selected)) this.selected = versions[versions.length - 1]?.version ?? 0;
+    // not in the public API: the tab title and the view header
+    (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+    (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
+    this.renderToolbar();
+    this.renderChat();
+    void this.renderStage();
+  }
+
+  private version(): ArtifactVersion | null {
+    return this.meta?.versions.find((v) => v.version === this.selected) ?? null;
+  }
+
+  private renderToolbar() {
+    const bar = this.toolbar;
+    bar.empty();
+    const meta = this.meta;
+    if (!meta) {
+      bar.createSpan({ cls: "artifacts-muted", text: this.path ? `Loading ${this.path}…` : "No artifact" });
+      return;
+    }
+
+    const select = bar.createEl("select", { cls: "dropdown" });
+    for (const v of [...meta.versions].reverse()) {
+      select.createEl("option", { value: String(v.version), text: `v${v.version} · ${v.request.slice(0, 40)}` });
+    }
+    select.value = String(this.selected);
+    select.addEventListener("change", () => {
+      this.selected = Number(select.value);
+      this.renderChat();
+      void this.renderStage();
+    });
+
+    const current = this.version();
+    const hasBase = current ? baseOf(meta.versions, current) !== null : false;
+    const modes = bar.createDiv("artifacts-segmented");
+    for (const [mode, label] of MODES) {
+      const button = modes.createEl("button", { text: label });
+      button.toggleClass("is-active", ArtifactView.mode === mode);
+      if (mode !== "page" && !hasBase) {
+        button.disabled = true;
+        button.title = "First version";
+      }
+      button.addEventListener("click", () => {
+        ArtifactView.mode = mode;
+        this.renderToolbar();
+        void this.renderStage();
+      });
+    }
+
+    bar.createDiv("artifacts-spacer");
+    const icon = (name: string, tip: string, onClick: () => void, active = false) => {
+      const b = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": tip } });
+      setIcon(b, name);
+      b.toggleClass("is-active", active);
+      b.addEventListener("click", onClick);
+    };
+    icon("message-square", "Chat", () => {
+      ArtifactView.chatOpen = !ArtifactView.chatOpen;
+      this.renderToolbar();
+      this.renderChat();
+    }, ArtifactView.chatOpen);
+    icon("file-text", "Note", () => void this.app.workspace.openLinkText(meta.path, "", "split"));
+    if (Platform.isDesktopApp && this.app.vault.adapter instanceof FileSystemAdapter && current) {
+      const full = this.app.vault.adapter.getFullPath(`${meta.folder}/${current.file}`);
+      icon("globe", "Open in browser", () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        void require("electron").shell.openPath(full);
+      });
+    }
+  }
+
+  private async renderStage() {
+    const token = ++this.renderToken;
+    const meta = this.meta;
+    const current = this.version();
+    if (!meta || !current) {
+      this.stage.empty();
+      return;
+    }
+    const base = baseOf(meta.versions, current);
+    const mode = base ? ArtifactView.mode : "page";
+    try {
+      const html = await this.plugin.store.readVersion(meta, current);
+      const before = base && mode !== "page" ? await this.plugin.store.readVersion(meta, base) : "";
+      if (token !== this.renderToken) return;
+      this.stage.empty();
+      this.stage.dataset.mode = mode;
+      if (mode === "page") {
+        frame(this.stage, html);
+      } else if (mode === "compare") {
+        for (const [label, text] of [[`v${base!.version}`, before], [`v${current.version}`, html]]) {
+          const pane = this.stage.createDiv("artifacts-compare-pane");
+          pane.createDiv({ cls: "artifacts-compare-label", text: label });
+          frame(pane, text);
+        }
+      } else {
+        this.renderDiff(before, html, base!, current);
+      }
+    } catch (error) {
+      if (token !== this.renderToken) return;
+      this.stage.empty();
+      this.stage.createDiv({ cls: "artifacts-error", text: errorMessage(error) });
+    }
+  }
+
+  private renderDiff(before: string, after: string, base: ArtifactVersion, current: ArtifactVersion) {
+    const diff = lineDiff(before, after);
+    const wrap = this.stage.createDiv("artifacts-diff");
+    wrap.createDiv({
+      cls: "artifacts-diff-summary",
+      text: `v${base.version} → v${current.version} · +${diff.added} −${diff.removed} lines`,
+    });
+    if (!diff.lines.length) {
+      wrap.createDiv({ cls: "artifacts-muted", text: "No changes" });
+      return;
+    }
+    const pre = wrap.createEl("pre");
+    for (const line of diff.lines) {
+      const cls = { "@": "is-hunk", "+": "is-added", "-": "is-removed", " ": "" }[line.kind];
+      pre.createDiv({ cls: `artifacts-diff-line ${cls}`, text: line.kind === "@" ? line.text : `${line.kind} ${line.text}` });
+    }
+  }
+
+  private renderChat() {
+    const chat = this.chat;
+    chat.toggle(ArtifactView.chatOpen && !!this.meta);
+    if (!ArtifactView.chatOpen || !this.meta) return;
+    // keep a running request's box: rebuild only when idle
+    if (this.progress?.running) {
+      this.renderMessages();
+      return;
+    }
+    chat.empty();
+    this.messages = chat.createDiv("artifacts-messages");
+    this.renderMessages();
+    this.progress = new ProgressBox(chat);
+    this.progress.el.hide();
+
+    const composer = chat.createDiv("artifacts-composer");
+    const input = composer.createEl("textarea", { attr: { placeholder: `Change for v${this.selected}`, rows: "3" } });
+    const row = composer.createDiv("artifacts-composer-row");
+    const connections = this.plugin.settings.connections;
+    const select = row.createEl("select", { cls: "dropdown" });
+    for (const c of connections) select.createEl("option", { value: c.id, text: c.name });
+    const preferred = connections.find((c) => c.id === ArtifactView.connectionId) ?? this.plugin.defaultConnection();
+    if (preferred) select.value = preferred.id;
+    select.addEventListener("change", () => (ArtifactView.connectionId = select.value));
+    row.createDiv("artifacts-spacer");
+    const send = row.createEl("button", { cls: "mod-cta", text: "Send" });
+
+    const run = async () => {
+      if (this.progress?.running) {
+        this.progress.stop();
+        return;
+      }
+      const request = input.value.trim();
+      if (!request) return;
+      send.setText("Stop");
+      try {
+        await this.update(request, select.value, () => (input.value = ""));
+      } finally {
+        send.setText("Send");
+      }
+    };
+    send.addEventListener("click", run);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        void run();
+      }
+    });
+  }
+
+  private renderMessages() {
+    const meta = this.meta;
+    if (!meta || !this.messages) return;
+    this.messages.empty();
+    for (const v of meta.versions) {
+      const item = this.messages.createDiv("artifacts-message");
+      item.toggleClass("is-selected", v.version === this.selected);
+      item.createDiv({ cls: "artifacts-message-text", text: v.request || "—" });
+      const details = [`v${v.version}`];
+      if (v.base !== undefined) details.push(`from v${v.base}`);
+      if (v.model) details.push(v.model);
+      if (v.seconds !== undefined) details.push(`${v.seconds} s`);
+      item.createDiv({ cls: "artifacts-message-meta", text: details.join(" · ") });
+      item.addEventListener("click", () => {
+        this.selected = v.version;
+        this.renderToolbar();
+        this.renderChat();
+        void this.renderStage();
+      });
+    }
+    this.messages.scrollTop = this.messages.scrollHeight;
+  }
+
+  private async update(request: string, connectionId: string, sent: () => void) {
+    const meta = this.meta;
+    const base = this.version();
+    if (!meta || !base || !this.progress) return;
+    const ready = await preflight(this.plugin, connectionId);
+    if (!ready) return;
+    const html = await this.plugin.store.readVersion(meta, base);
+    this.progress.el.show();
+    const reply = await this.progress.run(
+      this.plugin,
+      ready,
+      [
+        { role: "system", content: this.plugin.settings.updatePrompt },
+        { role: "user", content: `Current page (v${base.version}):\n\n\`\`\`html\n${html}\n\`\`\`\n\nChange: ${request}` },
+      ],
+      "Updating",
+    );
+    if (!reply) return;
+    try {
+      const version = await this.plugin.store.addVersion(meta, reply.html, {
+        request,
+        base: base.version,
+        connection: ready.connection.name,
+        model: ready.connection.model,
+        seconds: reply.result.seconds,
+      });
+      sent();
+      this.selected = version.version;
+      this.progress.el.hide();
+      // the metadata cache event reloads the view with the new version
+    } catch (error) {
+      this.progress.fail(`Saving failed: ${errorMessage(error)}`);
+    }
+  }
+}

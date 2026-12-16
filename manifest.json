@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-artifacts",
+  "name": "Artifacts",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Generate HTML artifacts from prompt templates with an OpenAI-compatible connection, view them, and update them by chat.",
+  "author": "Evandro Bernardes",
+  "isDesktopOnly": false
+}

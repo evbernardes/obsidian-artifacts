@@ -1,0 +1,44 @@
+import type { Connection } from "./core/connection";
+
+export interface ArtifactsSettings {
+  artifactsFolder: string;
+  templatesFolder: string;
+  connections: Connection[];
+  /** Id of the connection used unless another is picked. */
+  defaultConnection: string;
+  generationPrompt: string;
+  updatePrompt: string;
+}
+
+export const DEFAULT_GENERATION_PROMPT = `You build single-file web pages that open in a sandboxed frame inside Obsidian.
+- Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single \`\`\`html code block, and nothing else.
+- Inline your own CSS and JavaScript, with no build step. Load a library from a public CDN only when it does real work, such as MathJax for math; web fonts may load by URL. The page must stay readable if they fail to load.
+- localStorage, sessionStorage and the clipboard may be refused: use them inside try/catch and keep working without them.
+- No analytics, tracking or hidden network calls.
+- Finish the page: real content and working controls, not a mockup or placeholders.`;
+
+export const DEFAULT_UPDATE_PROMPT = `You edit a single-file HTML page that opens in a sandboxed frame inside Obsidian.
+- Apply the requested change and keep everything else as it is: content, structure, style and behaviour.
+- Reply with the complete updated HTML document, from <!DOCTYPE html> to </html>, in a single \`\`\`html code block, and nothing else.`;
+
+export const DEFAULT_SETTINGS: ArtifactsSettings = {
+  artifactsFolder: "Artifacts",
+  templatesFolder: "Artifacts/Templates",
+  connections: [],
+  defaultConnection: "",
+  generationPrompt: DEFAULT_GENERATION_PROMPT,
+  updatePrompt: DEFAULT_UPDATE_PROMPT,
+};
+
+export function newConnection(): Connection {
+  return {
+    id: Math.random().toString(36).slice(2, 10),
+    name: "New connection",
+    baseUrl: "http://localhost:8000/v1",
+    model: "",
+    reasoningEffort: "",
+    maxTokens: 0,
+    timeoutSeconds: 300,
+    apiKeySecret: "",
+  };
+}

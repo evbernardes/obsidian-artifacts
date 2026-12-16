@@ -1,0 +1,200 @@
+import { Notice, Plugin, TFile } from "obsidian";
+import type { ArtifactMeta } from "./core/artifact";
+import type { Connection, Http } from "./core/connection";
+import type { ArtifactTemplate } from "./core/template";
+import { platformHttp } from "./http";
+import { type ArtifactsSettings, DEFAULT_SETTINGS } from "./settings";
+import { Store } from "./store";
+import { type FormState, TemplateFormModal } from "./ui/form";
+import { GenerateModal } from "./ui/generate";
+import { ImportModal } from "./ui/import";
+import { pick } from "./ui/pickers";
+import { preflight } from "./ui/preflight";
+import { errorMessage } from "./ui/progress";
+import { ArtifactsSettingTab } from "./ui/settingsTab";
+import { ARTIFACT_VIEW, ArtifactView } from "./views/artifactView";
+import { BROWSER_VIEW, BrowserView } from "./views/browserView";
+
+export default class ArtifactsPlugin extends Plugin {
+  declare settings: ArtifactsSettings;
+  store!: Store;
+  /** What was typed in each template's form, kept for this session. */
+  private forms = new Map<string, FormState>();
+  /** The artifact view focused last, for Update from the side pane. */
+  private lastArtifact = "";
+
+  async onload() {
+    await this.loadSettings();
+    this.store = new Store(this.app, () => this.settings);
+
+    this.registerView(BROWSER_VIEW, (leaf) => new BrowserView(leaf, this));
+    this.registerView(ARTIFACT_VIEW, (leaf) => new ArtifactView(leaf, this));
+    this.addRibbonIcon("layout-template", "Artifacts", () => void this.openBrowser());
+    this.addSettingTab(new ArtifactsSettingTab(this.app, this));
+
+    this.addCommand({ id: "open-browser", name: "Open artifact browser", callback: () => void this.openBrowser() });
+    this.addCommand({ id: "new", name: "New artifact from template", callback: () => void this.createFromTemplate() });
+    this.addCommand({ id: "import", name: "Import artifact", callback: () => void this.importArtifact() });
+    this.addCommand({ id: "edit-templates", name: "Edit templates", callback: () => void this.editTemplates() });
+    this.addCommand({ id: "update", name: "Update artifact by chat", callback: () => void this.updateArtifact() });
+    this.addCommand({
+      id: "open-current",
+      name: "Open this note's artifact",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const meta = file ? this.store.getArtifact(file.path) : null;
+        if (!meta) return false;
+        if (!checking) void this.openArtifact(meta.path);
+        return true;
+      },
+    });
+
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", (leaf) => {
+        if (leaf?.view instanceof ArtifactView) this.lastArtifact = leaf.view.getState().path;
+      }),
+    );
+
+    this.app.workspace.onLayoutReady(() => {
+      this.store.ensureTemplates().catch((error) => this.notify(`Could not add the default template: ${errorMessage(error)}`));
+    });
+  }
+
+  async loadSettings() {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+
+  notify(message: string) {
+    new Notice(message, 8000);
+  }
+
+  http(): Http {
+    return platformHttp();
+  }
+
+  defaultConnection(): Connection | undefined {
+    const all = this.settings.connections;
+    return all.find((c) => c.id === this.settings.defaultConnection) ?? all[0];
+  }
+
+  apiKey(conn: Connection): string {
+    return conn.apiKeySecret ? (this.app.secretStorage.getSecret(conn.apiKeySecret) ?? "") : "";
+  }
+
+  openSettings() {
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
+  }
+
+  async openBrowser() {
+    const existing = this.app.workspace.getLeavesOfType(BROWSER_VIEW)[0];
+    const leaf = existing ?? this.app.workspace.getLeftLeaf(false);
+    if (!leaf) return;
+    if (!existing) await leaf.setViewState({ type: BROWSER_VIEW, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  async openArtifact(path: string, chat = false) {
+    const existing = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).find((l) => (l.view as ArtifactView).getState().path === path);
+    const leaf = existing ?? this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: ARTIFACT_VIEW, active: true, state: { path, chat } });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  private async pickTemplate(): Promise<ArtifactTemplate | null> {
+    const { templates, broken } = await this.store.listTemplates();
+    if (broken.length) this.notify(`Template problems: ${broken.map((b) => b.message).join("\n")}`);
+    if (!templates.length) {
+      this.notify(`No templates in ${this.store.templatesFolder}`);
+      return null;
+    }
+    return pick(this.app, templates, (t) => t.name, "Template");
+  }
+
+  async createFromTemplate() {
+    const template = await this.pickTemplate();
+    if (template) await this.generate(template);
+  }
+
+  /** Form, connection check, generation, then the new artifact opens. */
+  async generate(template: ArtifactTemplate) {
+    const state = this.forms.get(template.path) ?? TemplateFormModal.initialState(template);
+    this.forms.set(template.path, state);
+    const form = await new TemplateFormModal(this.app, template, state).ask();
+    if (!form) return;
+
+    const ready = await preflight(this);
+    if (!ready) return;
+    const system = template.system || this.settings.generationPrompt;
+    const reply = await new GenerateModal(this, ready, [
+      { role: "system", content: system },
+      { role: "user", content: form.prompt },
+    ], form.name).generate();
+    if (!reply) return;
+
+    try {
+      const note = await this.store.createArtifact({
+        name: form.name,
+        template: template.name,
+        source: "template",
+        html: reply.html,
+        request: `Generated from ${template.name}`,
+        values: form.values,
+        prompt: form.savedPrompt,
+        connection: ready.connection.name,
+        model: ready.connection.model,
+        seconds: reply.result.seconds,
+      });
+      this.forms.delete(template.path);
+      await this.openArtifact(note.path);
+    } catch (error) {
+      this.notify(`Saving the artifact failed: ${errorMessage(error)}`);
+    }
+  }
+
+  async importArtifact() {
+    const result = await new ImportModal(this).ask();
+    if (!result) return;
+    try {
+      const note = await this.store.createArtifact({
+        name: result.name,
+        template: "",
+        source: result.source,
+        html: result.html,
+        request: `Imported from ${result.source}`,
+      });
+      await this.openArtifact(note.path);
+    } catch (error) {
+      this.notify(`Import failed: ${errorMessage(error)}`);
+    }
+  }
+
+  async editTemplates() {
+    const NEW = "+ New template";
+    const files = this.store.templateFiles();
+    const choice = await pick<TFile | string>(this.app, [...files, NEW], (f) => (typeof f === "string" ? f : f.basename), "Template to edit");
+    if (!choice) return;
+    try {
+      const file = choice === NEW ? await this.store.newTemplate() : (choice as TFile);
+      await this.app.workspace.getLeaf("tab").openFile(file);
+    } catch (error) {
+      this.notify(`Could not open the template: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Opens the chat of the artifact viewed last, or of one picked from the list. */
+  async updateArtifact() {
+    const open = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).map((l) => (l.view as ArtifactView).getState().path);
+    if (open.includes(this.lastArtifact)) {
+      await this.openArtifact(this.lastArtifact, true);
+      return;
+    }
+    const meta = await pick<ArtifactMeta>(this.app, this.store.listArtifacts(), (a) => a.name, "Artifact to update");
+    if (meta) await this.openArtifact(meta.path, true);
+  }
+}

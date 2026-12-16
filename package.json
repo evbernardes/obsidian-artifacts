@@ -1,0 +1,28 @@
+{
+  "name": "obsidian-artifacts",
+  "version": "0.1.0",
+  "description": "Generate, view and update HTML artifacts in Obsidian from prompt templates and OpenAI-compatible connections",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "install-plugin": "node scripts/install.mjs",
+    "test": "vitest run"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/mustache": "^4.2.6",
+    "@types/node": "^26.6.12",
+    "builtin-modules": "^5.5.0",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "diff": "^9.0.0",
+    "mustache": "^4.2.0"
+  }
+}

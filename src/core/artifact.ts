@@ -1,0 +1,77 @@
+// What an artifact's note records, and the naming rules for its files.
+
+export interface ArtifactVersion {
+  version: number;
+  file: string;
+  created: string;
+  /** What was asked: "Generated", "Imported", or the chat request. */
+  request: string;
+  /** The version the change was made from. */
+  base?: number;
+  connection?: string;
+  model?: string;
+  seconds?: number;
+}
+
+export interface ArtifactMeta {
+  /** Path of the artifact's note. */
+  path: string;
+  folder: string;
+  name: string;
+  template: string;
+  source: string;
+  created: string;
+  versions: ArtifactVersion[];
+}
+
+/** A file or folder name Obsidian and every OS accept. */
+export function safeName(name: string): string {
+  const cleaned = name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+  return cleaned.slice(0, 120).trim() || "Artifact";
+}
+
+export function uniqueName(name: string, taken: (candidate: string) => boolean): string {
+  const base = safeName(name);
+  if (!taken(base)) return base;
+  for (let i = 2; ; i++) {
+    const candidate = `${base} ${i}`;
+    if (!taken(candidate)) return candidate;
+  }
+}
+
+export function versionFile(version: number): string {
+  return `v${version}.html`;
+}
+
+/** The version a version is compared with: the one it was made from, else the one before. */
+export function baseOf(versions: ArtifactVersion[], version: ArtifactVersion): ArtifactVersion | null {
+  if (version.base !== undefined) return versions.find((v) => v.version === version.base) ?? null;
+  const before = versions.filter((v) => v.version < version.version);
+  return before[before.length - 1] ?? null;
+}
+
+export function nextVersion(versions: ArtifactVersion[]): number {
+  return versions.reduce((max, v) => Math.max(max, v.version), 0) + 1;
+}
+
+/** The versions as the note's frontmatter holds them, cleaned and in order. */
+export function readVersions(raw: unknown): ArtifactVersion[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is Record<string, unknown> => typeof v === "object" && v !== null && Number.isInteger(Number(v.version)))
+    .map((v) => {
+      const version = Number(v.version);
+      const out: ArtifactVersion = {
+        version,
+        file: String(v.file ?? versionFile(version)),
+        created: String(v.created ?? ""),
+        request: String(v.request ?? ""),
+      };
+      if (Number.isInteger(Number(v.base)) && v.base !== null && v.base !== undefined) out.base = Number(v.base);
+      if (v.connection) out.connection = String(v.connection);
+      if (v.model) out.model = String(v.model);
+      if (v.seconds !== undefined) out.seconds = Number(v.seconds);
+      return out;
+    })
+    .sort((a, b) => a.version - b.version);
+}

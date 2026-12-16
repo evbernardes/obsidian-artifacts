@@ -1,0 +1,235 @@
+// OpenAI-compatible connections: checking them, listing models, chatting.
+// The transport is passed in, so this file runs in tests without Obsidian.
+
+export interface Connection {
+  id: string;
+  name: string;
+  /** Endpoint base, such as http://localhost:8000/v1 */
+  baseUrl: string;
+  model: string;
+  /** Sent as reasoning_effort when not empty. */
+  reasoningEffort: string;
+  /** Sent as max_tokens when above 0. */
+  maxTokens: number;
+  /** How long to wait for the first byte, and between two bytes of a reply. */
+  timeoutSeconds: number;
+  /** Name of the API key in Obsidian's secret storage, empty for none. */
+  apiKeySecret: string;
+}
+
+export const REASONING_EFFORTS = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export interface HttpResponse {
+  status: number;
+  text: string;
+}
+
+export interface PostOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+  /** Receives the body piece by piece while the status is 2xx. */
+  onChunk?: (text: string) => void;
+}
+
+export interface Http {
+  /** Whether post can hand over the body while it arrives. */
+  streams: boolean;
+  get(url: string, headers: Record<string, string>, timeoutMs: number): Promise<HttpResponse>;
+  post(url: string, headers: Record<string, string>, body: string, options: PostOptions): Promise<HttpResponse>;
+}
+
+/** Thrown by an Http when the request could not be made or got no answer in time. */
+export class NetworkError extends Error {
+  name = "NetworkError";
+}
+
+export class AbortedError extends Error {
+  name = "AbortedError";
+  constructor() {
+    super("Stopped");
+  }
+}
+
+export type ProblemKind = "unreachable" | "needs_key" | "no_model" | "http" | "bad_reply";
+
+export class ConnectionError extends Error {
+  name = "ConnectionError";
+  constructor(public kind: ProblemKind, message: string, public models: string[] = []) {
+    super(message);
+  }
+}
+
+export function apiBase(url: string): string {
+  return url.trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "").replace(/\/models$/, "");
+}
+
+function headers(apiKey: string): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+  if (apiKey) h.Authorization = `Bearer ${apiKey}`;
+  return h;
+}
+
+function errorText(conn: Connection, response: HttpResponse): string {
+  let detail = response.text.trim();
+  try {
+    const parsed = JSON.parse(detail);
+    detail = parsed?.error?.message ?? parsed?.message ?? parsed?.detail ?? detail;
+    if (typeof detail !== "string") detail = JSON.stringify(detail);
+  } catch {
+    // not JSON: keep the text
+  }
+  return `${conn.name}: HTTP ${response.status}${detail ? `: ${detail.slice(0, 500)}` : ""}`;
+}
+
+function problemFor(conn: Connection, response: HttpResponse): ConnectionError {
+  if (response.status === 401 || response.status === 403) {
+    return new ConnectionError("needs_key", `${conn.name} refused the API key (HTTP ${response.status})`);
+  }
+  return new ConnectionError("http", errorText(conn, response));
+}
+
+async function send<T>(conn: Connection, request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch (error) {
+    if (error instanceof NetworkError) {
+      throw new ConnectionError("unreachable", `${conn.name} (${apiBase(conn.baseUrl)}) did not answer: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+/** The model ids the endpoint offers. */
+export async function listModels(conn: Connection, apiKey: string, http: Http): Promise<string[]> {
+  if (!apiBase(conn.baseUrl)) throw new ConnectionError("unreachable", `${conn.name} has no URL`);
+  const timeoutMs = Math.min(conn.timeoutSeconds || 10, 10) * 1000;
+  const response = await send(conn, () => http.get(`${apiBase(conn.baseUrl)}/models`, headers(apiKey), timeoutMs));
+  if (response.status < 200 || response.status >= 300) throw problemFor(conn, response);
+  try {
+    const data = JSON.parse(response.text)?.data;
+    return (Array.isArray(data) ? data : []).map((m: { id?: unknown }) => String(m?.id ?? "")).filter(Boolean).sort();
+  } catch {
+    throw new ConnectionError("bad_reply", `${conn.name}: /models did not return JSON`);
+  }
+}
+
+/** Throws a ConnectionError when the endpoint can't be reached or doesn't offer the model. */
+export async function checkConnection(conn: Connection, apiKey: string, http: Http): Promise<string[]> {
+  const models = await listModels(conn, apiKey, http);
+  if (!conn.model.trim()) throw new ConnectionError("no_model", `${conn.name} has no model set`, models);
+  if (models.length && !models.includes(conn.model)) {
+    throw new ConnectionError("no_model", `${conn.name} does not offer ${conn.model}`, models);
+  }
+  return models;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface ChatResult {
+  content: string;
+  reasoning: string;
+  finishReason: string | null;
+  seconds: number;
+}
+
+export interface ChatOptions {
+  signal?: AbortSignal;
+  onProgress?: (content: string, reasoning: string) => void;
+  /** Overrides the connection's max_tokens. */
+  maxTokens?: number;
+}
+
+/** Splits a server-sent-events stream into the JSON of its data lines. */
+export class SseParser {
+  private buffer = "";
+  done = false;
+
+  push(text: string): unknown[] {
+    this.buffer += text;
+    const lines = this.buffer.split(/\r?\n/);
+    this.buffer = lines.pop() ?? "";
+    const events: unknown[] = [];
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") {
+        this.done = true;
+        continue;
+      }
+      if (!data) continue;
+      try {
+        events.push(JSON.parse(data));
+      } catch {
+        // a partial or foreign line: skip it
+      }
+    }
+    return events;
+  }
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((item) => (item && typeof item === "object" && "text" in item ? String(item.text) : "")).join("");
+  }
+  return "";
+}
+
+export async function chat(conn: Connection, apiKey: string, messages: ChatMessage[], http: Http, options: ChatOptions = {}): Promise<ChatResult> {
+  const started = Date.now();
+  const body: Record<string, unknown> = { model: conn.model, messages, stream: http.streams };
+  if (conn.reasoningEffort) body.reasoning_effort = conn.reasoningEffort;
+  const maxTokens = options.maxTokens ?? conn.maxTokens;
+  if (maxTokens > 0) body.max_tokens = maxTokens;
+
+  let content = "";
+  let reasoning = "";
+  let finishReason: string | null = null;
+  let streamError = "";
+  const parser = new SseParser();
+
+  const onChunk = http.streams
+    ? (text: string) => {
+        for (const event of parser.push(text) as Array<Record<string, any>>) {
+          if (event.error) streamError = event.error.message ?? JSON.stringify(event.error);
+          const choice = event.choices?.[0];
+          if (!choice) continue;
+          content += textOf(choice.delta?.content);
+          reasoning += textOf(choice.delta?.reasoning_content ?? choice.delta?.reasoning);
+          if (choice.finish_reason) finishReason = choice.finish_reason;
+        }
+        options.onProgress?.(content, reasoning);
+      }
+    : undefined;
+
+  const response = await send(conn, () =>
+    http.post(`${apiBase(conn.baseUrl)}/chat/completions`, headers(apiKey), JSON.stringify(body), {
+      timeoutMs: (conn.timeoutSeconds || 120) * 1000,
+      signal: options.signal,
+      onChunk,
+    }),
+  );
+  if (response.status < 200 || response.status >= 300) throw problemFor(conn, response);
+
+  if (!http.streams) {
+    try {
+      const choice = JSON.parse(response.text)?.choices?.[0];
+      content = textOf(choice?.message?.content);
+      reasoning = textOf(choice?.message?.reasoning_content ?? choice?.message?.reasoning);
+      finishReason = choice?.finish_reason ?? null;
+    } catch {
+      throw new ConnectionError("bad_reply", `${conn.name}: the reply is not JSON: ${response.text.slice(0, 300)}`);
+    }
+    options.onProgress?.(content, reasoning);
+  }
+
+  if (streamError) throw new ConnectionError("http", `${conn.name}: ${streamError}`);
+  if (!content.trim()) {
+    const why = finishReason === "length" ? " (it ran out of tokens while reasoning)" : "";
+    throw new ConnectionError("bad_reply", `${conn.name} returned an empty answer${why}`);
+  }
+  return { content, reasoning, finishReason, seconds: (Date.now() - started) / 1000 };
+}

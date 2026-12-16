@@ -1,0 +1,123 @@
+import { createServer, type Server } from "http";
+import type { AddressInfo } from "net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { apiBase, chat, checkConnection, ConnectionError, type Connection, SseParser } from "../src/core/connection";
+import { nodeHttp } from "../src/core/nodeHttp";
+
+let server: Server;
+let base = "";
+let lastBody: any = null;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.headers.authorization === "Bearer bad") {
+        res.writeHead(401).end('{"error":{"message":"bad key"}}');
+        return;
+      }
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ id: "m1" }, { id: "m0" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        lastBody = JSON.parse(body);
+        if (lastBody.model === "slow") return; // never answers
+        if (lastBody.model === "empty") {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          res.end('data: {"choices":[{"delta":{"reasoning_content":"hmm"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const pieces = ['data: {"choices":[{"delta":{"reasoning":"think"}}]}\n\n', 'data: {"choices":[{"delta":{"content":"Hel"}}]}\n', '\ndata: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n"];
+        let i = 0;
+        const tick = () => {
+          if (i < pieces.length) {
+            res.write(pieces[i++]);
+            setTimeout(tick, 5);
+          } else res.end();
+        };
+        tick();
+        return;
+      }
+      res.writeHead(404).end("not found");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+});
+
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+function conn(extra: Partial<Connection> = {}): Connection {
+  return { id: "c", name: "Test", baseUrl: base, model: "m1", reasoningEffort: "high", maxTokens: 100, timeoutSeconds: 5, apiKeySecret: "", ...extra };
+}
+
+describe("apiBase", () => {
+  it("accepts a full chat URL", () => {
+    expect(apiBase("http://x:8000/v1/chat/completions/")).toBe("http://x:8000/v1");
+  });
+});
+
+describe("checkConnection", () => {
+  it("passes and lists models sorted", async () => {
+    expect(await checkConnection(conn(), "", nodeHttp)).toEqual(["m0", "m1"]);
+  });
+
+  it("reports a missing model with the ones offered", async () => {
+    const error = await checkConnection(conn({ model: "zz" }), "", nodeHttp).catch((e) => e);
+    expect(error).toBeInstanceOf(ConnectionError);
+    expect(error.kind).toBe("no_model");
+    expect(error.models).toEqual(["m0", "m1"]);
+  });
+
+  it("reports a refused key", async () => {
+    const error = await checkConnection(conn(), "bad", nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("needs_key");
+  });
+
+  it("reports an endpoint that is down", async () => {
+    const error = await checkConnection(conn({ baseUrl: "http://127.0.0.1:1/v1" }), "", nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("unreachable");
+    expect(error.message).toMatch(/ECONNREFUSED/);
+  });
+});
+
+describe("chat", () => {
+  it("streams content and reasoning and sends the options", async () => {
+    const seen: string[] = [];
+    const result = await chat(conn(), "", [{ role: "user", content: "Hi" }], nodeHttp, { onProgress: (c) => seen.push(c) });
+    expect(result.content).toBe("Hello");
+    expect(result.reasoning).toBe("think");
+    expect(result.finishReason).toBe("stop");
+    expect(seen.length).toBeGreaterThan(1);
+    expect(lastBody).toMatchObject({ model: "m1", stream: true, reasoning_effort: "high", max_tokens: 100 });
+  });
+
+  it("explains an empty answer cut by the token limit", async () => {
+    const error = await chat(conn({ model: "empty" }), "", [], nodeHttp).catch((e) => e);
+    expect(error.message).toMatch(/ran out of tokens/);
+  });
+
+  it("times out and can be stopped", async () => {
+    const timeout = await chat(conn({ model: "slow", timeoutSeconds: 0.2 }), "", [], nodeHttp).catch((e) => e);
+    expect(timeout.kind).toBe("unreachable");
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 50);
+    const stopped = await chat(conn({ model: "slow" }), "", [], nodeHttp, { signal: controller.signal }).catch((e) => e);
+    expect(stopped.name).toBe("AbortedError");
+  });
+});
+
+describe("SseParser", () => {
+  it("joins lines split across chunks", () => {
+    const p = new SseParser();
+    expect(p.push('data: {"a"')).toEqual([]);
+    expect(p.push(':1}\r\ndata: [DONE]\n')).toEqual([{ a: 1 }]);
+    expect(p.done).toBe(true);
+  });
+});

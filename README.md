@@ -1,0 +1,133 @@
+# Artifacts for Obsidian
+
+Generate single-file HTML pages from prompt templates with any OpenAI-compatible endpoint, view them inside Obsidian, and change them by chat with every version kept.
+
+## Install
+
+Build and copy the plugin into a vault:
+
+```
+npm install
+npm run build
+npm run install-plugin -- "/path/to/vault"
+```
+
+On Windows use a path like `"C:\Users\me\Vault"`. Then reload Obsidian and enable **Artifacts** under Community plugins.
+
+## Side pane
+
+The ribbon icon opens the Artifacts pane. It has four actions, a card per template, and the list of artifacts.
+
+| Action | Does |
+| --- | --- |
+| New | Pick a template, fill its form, generate |
+| Import | Paste HTML, pick a file, or fetch a URL |
+| Templates | Open a template note, or start a new one |
+| Update | Open the chat of the artifact viewed last |
+
+Clicking a template card opens its form directly.
+
+## Connections
+
+Settings → Artifacts → Connections. Each connection has a URL (such as `http://localhost:8000/v1`), a model, a reasoning effort, max tokens and a timeout. **Models** lists what the endpoint offers, and **Test** sends a short hello.
+
+API keys live in Obsidian's keychain, on each device, never in the vault. Pick or create one with the API key field.
+
+Before each run the plugin checks that the URL answers and offers the model. If not, it shows why and offers the other connections, or the endpoint's other models.
+
+## Templates
+
+A template is a note in the templates folder (default `Artifacts/Templates`). Its frontmatter declares the form; its body is the prompt, written with [Mustache](https://mustache.github.io/mustache.5.html) tags.
+
+The first run adds the default templates; **Add default templates** in the settings puts back any that are missing.
+
+| Template | Makes |
+| --- | --- |
+| Interactive explorer | A searchable guide to the options in one topic |
+| Study roadmap | A study path for a subject: phases, definitions, derivations, figures, demos, resources, exercises |
+| Paper roadmap | The same from a paper you give it, with what to learn first and a walkthrough backed by quotes |
+
+```yaml
+---
+name: Reading list
+description: A page of books on one subject
+artifact-name: "{{subject}}"
+tabs: [Basics, Page]
+fields:
+  - key: subject
+    label: Subject
+    required: true
+  - key: count
+    label: Books
+    default: "10"
+  - key: themes
+    label: Themes
+    type: lines
+  - key: features
+    label: Controls
+    type: checks
+    tab: Page
+    options: [Search, Filters, Print]
+    default: [Search]
+---
+A page listing {{count}} books on {{subject}}.
+{{#themes.length}}
+Themes:
+{{#themes}}
+- {{.}}
+{{/themes}}
+{{/themes.length}}
+```
+
+| Field key | Meaning |
+| --- | --- |
+| `key` | Name used in the prompt, letters, digits and `_` |
+| `label` | Shown in the form |
+| `type` | `text` (default), `textarea`, `select`, `checks`, `lines` or `file` |
+| `tab` | Tab the field sits in; defaults to the first |
+| `hint` | Placeholder and tooltip |
+| `default` | Starting value; a list for `checks` |
+| `options` | Choices for `select` and `checks` |
+| `required` | Generate refuses while it is empty |
+| `max` | Characters kept from a `file`, 200,000 by default |
+
+A `file` field takes a PDF, Markdown, text, TeX or HTML file from the computer or the vault and puts its text in the prompt as `{{key}}`. It also gives `{{key_name}}`, `{{key_length}}` and `{{key_cut}}`, true when the text was cut to `max`. The artifact's note keeps the prompt with a placeholder instead of the text. A scanned PDF has no text to read.
+
+`lines` and `checks` become lists: loop over them with `{{#key}}…{{/key}}`, and test them with `{{#key.length}}`. A text field works as a condition too: `{{#goal}}…{{/goal}}` shows only when it is filled.
+
+Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
+
+The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copies it for use elsewhere.
+
+## Artifacts
+
+Each artifact is a folder in `Artifacts/` with its versions `v1.html`, `v2.html`… and a note. The note's frontmatter lists every version: what was asked, the version it was made from, connection, model and time. The form values and the prompt are saved there too.
+
+The view shows:
+
+| Mode | Shows |
+| --- | --- |
+| Page | The page in a sandboxed frame |
+| Changes | Lines changed since the version it was made from |
+| Before / after | Both versions side by side |
+
+The chat button opens the history and a box to ask for a change. The change applies to the version selected, and the reply becomes a new version. Other icons open the note and open the page in the browser (desktop).
+
+Pages run sandboxed: they can run scripts, but storage and the clipboard may be refused. The default instructions tell the model so.
+
+## Claude links
+
+A claude.ai artifact link loads the page through the signed-in app, so the plugin can't fetch it. Use **Open** in the import window, copy the code there, and paste it in.
+
+## Mobile
+
+On the phone, requests go through Obsidian's own request function, which can't stream: no live output, only the result.
+
+## Development
+
+```
+npm run dev     # rebuild on change
+npm test        # template, HTML, diff and connection tests
+```
+
+The `src/core` files don't depend on Obsidian and are tested with Vitest against a local mock endpoint.

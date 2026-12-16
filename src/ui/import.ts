@@ -1,0 +1,158 @@
+// Importing a page as a new artifact: pasted, from a file, or from a URL.
+import { Modal, requestUrl, Setting } from "obsidian";
+import type ArtifactsPlugin from "../main";
+import { errorMessage } from "./progress";
+
+export interface ImportResult {
+  name: string;
+  source: string;
+  html: string;
+}
+
+/** claude.ai pages load the artifact through the signed-in app, so they can't be fetched. */
+export function needsBrowser(url: string): boolean {
+  try {
+    return /(^|\.)claude\.ai$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function titleOf(html: string): string {
+  return html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? "";
+}
+
+export class ImportModal extends Modal {
+  private resolve: (result: ImportResult | null) => void = () => {};
+  private done = false;
+  private name = "";
+  private source = "";
+  private html = "";
+  private fileName = "";
+
+  constructor(private plugin: ArtifactsPlugin) {
+    super(plugin.app);
+  }
+
+  ask(): Promise<ImportResult | null> {
+    return new Promise((resolve) => {
+      this.resolve = resolve;
+      this.open();
+    });
+  }
+
+  private finish(result: ImportResult | null) {
+    if (this.done) return;
+    this.done = true;
+    this.resolve(result);
+    this.close();
+  }
+
+  onClose() {
+    this.finish(null);
+    this.contentEl.empty();
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    this.modalEl.addClass("artifacts-modal");
+    this.setTitle("Import artifact");
+
+    let nameInput: HTMLInputElement;
+    let fetchButton: HTMLButtonElement;
+    let openButton: HTMLButtonElement;
+    let importButton: HTMLButtonElement;
+    const errorEl = contentEl.createDiv("artifacts-error");
+    errorEl.hide();
+    const textarea = createEl("textarea", { cls: "artifacts-import-html", attr: { placeholder: "Paste HTML", rows: "10" } });
+
+    const update = () => {
+      const isUrl = /^https?:\/\//.test(this.source);
+      openButton.disabled = !isUrl;
+      fetchButton.disabled = !isUrl || needsBrowser(this.source);
+      textarea.placeholder = needsBrowser(this.source) ? "Paste the HTML copied from the opened link" : "Paste HTML";
+      importButton.disabled = !this.html.trim();
+      if (!this.name && titleOf(this.html)) {
+        this.name = titleOf(this.html);
+        nameInput.value = this.name;
+      }
+    };
+    const fail = (message: string) => {
+      errorEl.setText(message);
+      errorEl.show();
+    };
+
+    new Setting(contentEl).setName("Link").addText((t) => {
+      t.setPlaceholder("https://…").onChange((v) => {
+        this.source = v.trim();
+        update();
+      });
+    })
+      .addButton((b) => {
+        openButton = b.buttonEl;
+        b.setButtonText("Open").onClick(() => window.open(this.source));
+      })
+      .addButton((b) => {
+        fetchButton = b.buttonEl;
+        b.setButtonText("Fetch").onClick(async () => {
+          errorEl.hide();
+          try {
+            const response = await requestUrl({ url: this.source, throw: false });
+            if (response.status >= 400) throw new Error(`HTTP ${response.status}`);
+            this.html = response.text;
+            textarea.value = this.html;
+            update();
+          } catch (error) {
+            fail(`Fetch failed: ${errorMessage(error)}`);
+          }
+        });
+      });
+
+    new Setting(contentEl).setName("File").addButton((b) =>
+      b.setButtonText("Choose…").onClick(() => {
+        const input = createEl("input", { type: "file", attr: { accept: ".html,.htm,text/html" } });
+        input.addEventListener("change", async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          try {
+            this.html = await file.text();
+            this.fileName = file.name;
+            textarea.value = this.html;
+            if (!this.name) {
+              this.name = file.name.replace(/\.html?$/i, "");
+              nameInput.value = this.name;
+            }
+            update();
+          } catch (error) {
+            fail(`Reading ${file.name} failed: ${errorMessage(error)}`);
+          }
+        });
+        input.click();
+      }),
+    );
+
+    contentEl.appendChild(textarea);
+    textarea.addEventListener("input", () => {
+      this.html = textarea.value;
+      update();
+    });
+
+    new Setting(contentEl).setName("Name").addText((t) => {
+      nameInput = t.inputEl;
+      t.onChange((v) => (this.name = v));
+    });
+
+    const footer = contentEl.createDiv("artifacts-footer");
+    footer.createDiv("artifacts-spacer");
+    footer.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.finish(null));
+    importButton = footer.createEl("button", { cls: "mod-cta", text: "Import" });
+    importButton.addEventListener("click", () => {
+      if (!/<[a-z!]/i.test(this.html)) {
+        fail("This is not HTML");
+        return;
+      }
+      this.finish({ name: this.name.trim() || titleOf(this.html) || "Imported", source: this.source || (this.fileName ? `file ${this.fileName}` : "pasted"), html: this.html });
+    });
+    update();
+  }
+}

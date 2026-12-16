@@ -1,0 +1,206 @@
+import { type App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
+import { chat, checkConnection, type Connection, listModels, REASONING_EFFORTS } from "../core/connection";
+import type ArtifactsPlugin from "../main";
+import { DEFAULT_GENERATION_PROMPT, DEFAULT_UPDATE_PROMPT, newConnection } from "../settings";
+import { errorMessage } from "./progress";
+
+export class ArtifactsSettingTab extends PluginSettingTab {
+  /** Models listed per connection id, kept while the tab is open. */
+  private models = new Map<string, string[]>();
+
+  constructor(app: App, private plugin: ArtifactsPlugin) {
+    super(app, plugin);
+  }
+
+  display() {
+    const { containerEl, plugin } = this;
+    const settings = plugin.settings;
+    containerEl.empty();
+    containerEl.addClass("artifacts-settings");
+    const save = () => void plugin.saveSettings();
+
+    new Setting(containerEl).setName("Folders").setHeading();
+    new Setting(containerEl).setName("Artifacts").addText((t) =>
+      t.setPlaceholder("Artifacts").setValue(settings.artifactsFolder).onChange((v) => {
+        settings.artifactsFolder = v.trim();
+        save();
+      }),
+    );
+    new Setting(containerEl).setName("Templates").addText((t) =>
+      t.setPlaceholder("Artifacts/Templates").setValue(settings.templatesFolder).onChange((v) => {
+        settings.templatesFolder = v.trim();
+        save();
+      }),
+    ).addButton((b) =>
+      b.setButtonText("Add default templates").onClick(async () => {
+        try {
+          const added = await plugin.store.addDefaultTemplates();
+          plugin.notify(added.length ? `Added: ${added.join(", ")}` : "All default templates are there");
+        } catch (error) {
+          plugin.notify(`Adding templates failed: ${errorMessage(error)}`);
+        }
+      }),
+    );
+
+    new Setting(containerEl).setName("Connections").setHeading();
+    new Setting(containerEl).setName("Default").addDropdown((d) => {
+      for (const c of settings.connections) d.addOption(c.id, c.name);
+      if (!settings.connections.length) d.addOption("", "—");
+      d.setValue(plugin.defaultConnection()?.id ?? "").onChange((v) => {
+        settings.defaultConnection = v;
+        save();
+      });
+    }).addButton((b) =>
+      b.setButtonText("Add connection").onClick(() => {
+        const conn = newConnection();
+        settings.connections.push(conn);
+        if (!settings.defaultConnection) settings.defaultConnection = conn.id;
+        save();
+        this.display();
+      }),
+    );
+    for (const conn of settings.connections) this.connection(containerEl, conn);
+
+    new Setting(containerEl).setName("Instructions").setHeading();
+    this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
+    this.prompt(containerEl, "Update by chat", "updatePrompt", DEFAULT_UPDATE_PROMPT);
+  }
+
+  private prompt(el: HTMLElement, name: string, key: "generationPrompt" | "updatePrompt", fallback: string) {
+    const settings = this.plugin.settings;
+    let reset: HTMLButtonElement;
+    new Setting(el)
+      .setName(name)
+      .setClass("artifacts-setting-prompt")
+      .addTextArea((t) => {
+        t.inputEl.rows = 7;
+        t.setValue(settings[key]).onChange((v) => {
+          settings[key] = v;
+          reset.disabled = v === fallback;
+          void this.plugin.saveSettings();
+        });
+      })
+      .addButton((b) => {
+        reset = b.buttonEl;
+        b.setButtonText("Reset").setDisabled(settings[key] === fallback).onClick(() => {
+          settings[key] = fallback;
+          void this.plugin.saveSettings();
+          this.display();
+        });
+      });
+  }
+
+  private connection(parent: HTMLElement, conn: Connection) {
+    const { plugin } = this;
+    const save = () => void plugin.saveSettings();
+    const box = parent.createDiv("artifacts-connection");
+    const isDefault = plugin.defaultConnection()?.id === conn.id;
+
+    const head = new Setting(box).setName(conn.name + (isDefault ? " (default)" : "")).setHeading();
+    const status = box.createDiv("artifacts-connection-status");
+    const show = (text: string, ok: boolean) => {
+      status.setText(text);
+      status.toggleClass("artifacts-error-text", !ok);
+    };
+    head.addButton((b) =>
+      b.setButtonText("Test").onClick(async () => {
+        b.setDisabled(true);
+        show("Testing…", true);
+        const apiKey = plugin.apiKey(conn);
+        try {
+          await checkConnection(conn, apiKey, plugin.http());
+          const result = await chat(conn, apiKey, [{ role: "user", content: "Say hello in one short sentence." }], plugin.http());
+          show(`OK · ${result.seconds.toFixed(1)} s · ${result.content.trim().slice(0, 120)}`, true);
+        } catch (error) {
+          show(errorMessage(error), false);
+        } finally {
+          b.setDisabled(false);
+        }
+      }),
+    );
+    head.addExtraButton((b) =>
+      b.setIcon("trash").setTooltip("Delete").onClick(() => {
+        plugin.settings.connections = plugin.settings.connections.filter((c) => c !== conn);
+        if (plugin.settings.defaultConnection === conn.id) plugin.settings.defaultConnection = plugin.settings.connections[0]?.id ?? "";
+        save();
+        this.display();
+      }),
+    );
+
+    new Setting(box).setName("Name").addText((t) =>
+      t.setValue(conn.name).onChange((v) => {
+        conn.name = v.trim() || "Connection";
+        save();
+      }),
+    );
+    new Setting(box).setName("URL").addText((t) =>
+      t.setPlaceholder("http://localhost:8000/v1").setValue(conn.baseUrl).onChange((v) => {
+        conn.baseUrl = v.trim();
+        save();
+      }),
+    );
+    new Setting(box).setName("API key").addComponent((el) =>
+      new SecretComponent(this.app, el).setValue(conn.apiKeySecret).onChange((v) => {
+        conn.apiKeySecret = v ?? "";
+        save();
+      }),
+    );
+
+    const modelSetting = new Setting(box).setName("Model");
+    modelSetting.addText((t) =>
+      t.setValue(conn.model).onChange((v) => {
+        conn.model = v.trim();
+        save();
+      }),
+    );
+    const listed = this.models.get(conn.id);
+    if (listed?.length) {
+      modelSetting.addDropdown((d) => {
+        d.addOption("", "Pick…");
+        for (const m of listed) d.addOption(m, m);
+        d.onChange((v) => {
+          if (!v) return;
+          conn.model = v;
+          save();
+          this.display();
+        });
+      });
+    }
+    modelSetting.addButton((b) =>
+      b.setButtonText("Models").onClick(async () => {
+        b.setDisabled(true);
+        try {
+          const models = await listModels(conn, plugin.apiKey(conn), plugin.http());
+          this.models.set(conn.id, models);
+          this.display();
+        } catch (error) {
+          show(errorMessage(error), false);
+          b.setDisabled(false);
+        }
+      }),
+    );
+
+    new Setting(box).setName("Reasoning").addDropdown((d) => {
+      for (const e of REASONING_EFFORTS) d.addOption(e, e || "not sent");
+      if (!REASONING_EFFORTS.includes(conn.reasoningEffort)) d.addOption(conn.reasoningEffort, conn.reasoningEffort);
+      d.setValue(conn.reasoningEffort).onChange((v) => {
+        conn.reasoningEffort = v;
+        save();
+      });
+    });
+    new Setting(box).setName("Max tokens").addText((t) => {
+      t.inputEl.type = "number";
+      t.setPlaceholder("Endpoint default").setValue(conn.maxTokens > 0 ? String(conn.maxTokens) : "").onChange((v) => {
+        conn.maxTokens = Math.max(0, Math.floor(Number(v) || 0));
+        save();
+      });
+    });
+    new Setting(box).setName("Timeout (s)").addText((t) => {
+      t.inputEl.type = "number";
+      t.setValue(String(conn.timeoutSeconds)).onChange((v) => {
+        conn.timeoutSeconds = Math.max(5, Number(v) || 300);
+        save();
+      });
+    });
+  }
+}
