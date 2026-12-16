@@ -177,6 +177,15 @@ export class Store {
     return this.app.vault.create(`${folder}/${name}.md`, `---\n${stringifyYaml(frontmatter)}---\n${body}`);
   }
 
+  /** Trashes the artifact's folder, or only its own files when the folder holds others too. */
+  async deleteArtifact(meta: ArtifactMeta): Promise<void> {
+    const own = new Set([meta.path, ...meta.versions.map((v) => `${meta.folder}/${v.file}`)]);
+    const folder = this.app.vault.getFolderByPath(meta.folder);
+    const whole = folder && meta.folder !== this.artifactsFolder && folder.children.every((c) => own.has(c.path));
+    const targets = whole ? [folder] : [...own].map((path) => this.app.vault.getFileByPath(path));
+    for (const target of targets) if (target) await this.app.fileManager.trashFile(target);
+  }
+
   async addVersion(meta: ArtifactMeta, html: string, info: Omit<ArtifactVersion, "version" | "file" | "created">): Promise<ArtifactVersion> {
     const note = this.app.vault.getFileByPath(meta.path);
     if (!note) throw new Error(`${meta.path} is missing`);

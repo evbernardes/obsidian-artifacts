@@ -8,7 +8,7 @@ import { Store } from "./store";
 import { type FormState, TemplateFormModal } from "./ui/form";
 import { GenerateModal } from "./ui/generate";
 import { ImportModal } from "./ui/import";
-import { pick } from "./ui/pickers";
+import { confirm, pick } from "./ui/pickers";
 import { preflight } from "./ui/preflight";
 import { errorMessage } from "./ui/progress";
 import { ArtifactsSettingTab } from "./ui/settingsTab";
@@ -194,6 +194,18 @@ export default class ArtifactsPlugin extends Plugin {
       await this.editTemplate(await this.store.newTemplate());
     } catch (error) {
       this.notify(`Could not add a template: ${errorMessage(error)}`);
+    }
+  }
+
+  async deleteArtifact(meta: ArtifactMeta) {
+    const versions = meta.versions.length === 1 ? "1 version" : `${meta.versions.length} versions`;
+    if (!(await confirm(this.app, `Delete "${meta.name}" and its ${versions}?`, "Delete"))) return;
+    try {
+      const open = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).filter((l) => (l.view as ArtifactView).getState().path === meta.path);
+      await this.store.deleteArtifact(meta);
+      for (const leaf of open) leaf.detach();
+    } catch (error) {
+      this.notify(`Deleting ${meta.name} failed: ${errorMessage(error)}`);
     }
   }
 

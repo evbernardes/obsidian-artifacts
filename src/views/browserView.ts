@@ -130,7 +130,9 @@ export class BrowserView extends ItemView {
     const last = meta.versions[meta.versions.length - 1];
     const details = [`v${last.version}`, (last.created || meta.created).slice(0, 10)];
     if (meta.template) details.unshift(meta.template);
-    this.item(list, meta.name, details.join(" · "), () => void this.plugin.openArtifact(meta.path), []);
+    this.item(list, meta.name, details.join(" · "), () => void this.plugin.openArtifact(meta.path), [
+      ["trash-2", "Delete", () => void this.plugin.deleteArtifact(meta)],
+    ]);
   }
 
   private templateItem(list: HTMLElement, row: TemplateRow) {

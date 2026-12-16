@@ -1,4 +1,4 @@
-import { type App, FuzzySuggestModal } from "obsidian";
+import { type App, FuzzySuggestModal, Modal } from "obsidian";
 
 /** A searchable list; resolves the picked item, or null. */
 export function pick<T>(app: App, items: T[], label: (item: T) => string, placeholder: string): Promise<T | null> {
@@ -20,6 +20,29 @@ export function pick<T>(app: App, items: T[], label: (item: T) => string, placeh
       }
     })(app);
     modal.setPlaceholder(placeholder);
+    modal.open();
+  });
+}
+
+/** A yes or no question; resolves true when the action button is pressed. */
+export function confirm(app: App, question: string, action: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let yes = false;
+    const modal = new (class extends Modal {
+      onOpen() {
+        this.setTitle(question);
+        const footer = this.contentEl.createDiv("artifacts-footer");
+        footer.createDiv("artifacts-spacer");
+        footer.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+        footer.createEl("button", { cls: "mod-warning", text: action }).addEventListener("click", () => {
+          yes = true;
+          this.close();
+        });
+      }
+      onClose() {
+        resolve(yes);
+      }
+    })(app);
     modal.open();
   });
 }
