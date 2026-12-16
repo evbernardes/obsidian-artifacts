@@ -100,8 +100,20 @@ export class Store {
   /** A new template to edit: a copy of the starter under a free name. */
   async newTemplate(name = "New template"): Promise<TFile> {
     await this.ensureFolder(this.templatesFolder);
-    const free = uniqueName(name, (n) => !!this.app.vault.getAbstractFileByPath(this.templatePath(n)));
-    return this.app.vault.create(this.templatePath(free), DEFAULT_TEMPLATES[STARTER].replace(/^name: .*$/m, `name: ${free}`));
+    return this.copyTemplate(DEFAULT_TEMPLATES[STARTER], this.templatesFolder, name);
+  }
+
+  /** A copy beside the original, named after it. */
+  async duplicateTemplate(file: TFile): Promise<TFile> {
+    return this.copyTemplate(await this.app.vault.read(file), file.parent?.path ?? this.templatesFolder, `${file.basename} copy`);
+  }
+
+  private async copyTemplate(text: string, folder: string, name: string): Promise<TFile> {
+    const path = (n: string) => `${folder}/${n}.md`;
+    const free = uniqueName(name, (n) => !!this.app.vault.getAbstractFileByPath(path(n)));
+    const info = getFrontMatterInfo(text);
+    const frontmatter = info.frontmatter.replace(/^name:.*$/m, () => `name: ${JSON.stringify(free)}`);
+    return this.app.vault.create(path(free), text.slice(0, info.from) + frontmatter + text.slice(info.to));
   }
 
   /** Writes the shipped templates whose file is missing; returns the names written. */

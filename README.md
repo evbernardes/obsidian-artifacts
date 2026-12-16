@@ -26,7 +26,7 @@ The ribbon icon opens the Artifacts pane. A toggle at the top switches between *
 
 Click an artifact to open it. Its trash button deletes it with all its versions, after asking.
 
-In **Templates**, click a template to open its note. Each one also has a button for a new artifact, and **New template** starts from a copy of the default one.
+In **Templates**, click a template to open its note. Each one also has buttons for a new artifact, a duplicate and deletion, and **New template** starts from a copy of the default one.
 
 ## Connections
 

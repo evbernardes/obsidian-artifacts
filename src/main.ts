@@ -197,6 +197,23 @@ export default class ArtifactsPlugin extends Plugin {
     }
   }
 
+  async duplicateTemplate(file: TFile) {
+    try {
+      await this.store.duplicateTemplate(file);
+    } catch (error) {
+      this.notify(`Duplicating ${file.basename} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  async deleteTemplate(file: TFile) {
+    if (!(await confirm(this.app, `Delete template "${file.basename}"?`, "Delete"))) return;
+    try {
+      await this.app.fileManager.trashFile(file);
+    } catch (error) {
+      this.notify(`Deleting ${file.basename} failed: ${errorMessage(error)}`);
+    }
+  }
+
   async deleteArtifact(meta: ArtifactMeta) {
     const versions = meta.versions.length === 1 ? "1 version" : `${meta.versions.length} versions`;
     if (!(await confirm(this.app, `Delete "${meta.name}" and its ${versions}?`, "Delete"))) return;

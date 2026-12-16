@@ -138,9 +138,12 @@ export class BrowserView extends ItemView {
   private templateItem(list: HTMLElement, row: TemplateRow) {
     const file = this.app.vault.getFileByPath(row.path);
     if (!file) return;
-    const buttons: [string, string, () => void][] = [];
+    const buttons: [string, string, () => void][] = [
+      ["copy", "Duplicate", () => void this.plugin.duplicateTemplate(file)],
+      ["trash-2", "Delete", () => void this.plugin.deleteTemplate(file)],
+    ];
     const template = row.template;
-    if (template) buttons.push(["plus", "New artifact", () => void this.plugin.generate(template)]);
+    if (template) buttons.unshift(["plus", "New artifact", () => void this.plugin.generate(template)]);
     const item = this.item(list, row.name, row.detail, () => void this.plugin.editTemplate(file), buttons);
     if (!template) item.addClass("is-broken");
   }
