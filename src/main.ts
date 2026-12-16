@@ -8,7 +8,7 @@ import { Store } from "./store";
 import { type FormState, TemplateFormModal } from "./ui/form";
 import { GenerateModal } from "./ui/generate";
 import { ImportModal } from "./ui/import";
-import { confirm, pick } from "./ui/pickers";
+import { askText, confirm, pick } from "./ui/pickers";
 import { preflight } from "./ui/preflight";
 import { errorMessage } from "./ui/progress";
 import { ArtifactsSettingTab } from "./ui/settingsTab";
@@ -219,6 +219,17 @@ export default class ArtifactsPlugin extends Plugin {
       await this.app.fileManager.trashFile(file);
     } catch (error) {
       this.notify(`Deleting ${file.basename} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  async renameArtifact(meta: ArtifactMeta) {
+    const name = await askText(this.app, "Rename artifact", meta.name, "Rename");
+    if (name === null) return;
+    try {
+      const path = await this.store.renameArtifact(meta, name);
+      if (this.lastArtifact === meta.path) this.lastArtifact = path;
+    } catch (error) {
+      this.notify(`Renaming ${meta.name} failed: ${errorMessage(error)}`);
     }
   }
 

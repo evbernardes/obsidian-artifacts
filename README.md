@@ -24,7 +24,7 @@ The ribbon icon opens the Artifacts pane. A toggle at the top switches between *
 | Import | Paste HTML, pick a file, or fetch a URL |
 | Update | Open the chat of the artifact viewed last |
 
-Click an artifact to open it. Its trash button deletes it with all its versions, after asking.
+Click an artifact to open it. Its pencil button, also in the artifact's toolbar, renames its note and folder. Its trash button deletes it with all its versions, after asking.
 
 In **Templates**, click a template to edit it. Each one also has buttons for a new artifact, a duplicate and deletion, and **New template** starts from a copy of the default one.
 

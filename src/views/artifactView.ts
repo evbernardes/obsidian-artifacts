@@ -177,6 +177,7 @@ export class ArtifactView extends ItemView {
       this.renderToolbar();
       this.renderChat();
     }, ArtifactView.chatOpen);
+    icon("pencil", "Rename", () => void this.plugin.renameArtifact(meta));
     icon("file-text", "Note", () => void this.app.workspace.openLinkText(meta.path, "", "split"));
     if (Platform.isDesktopApp && this.app.vault.adapter instanceof FileSystemAdapter && current) {
       const full = this.app.vault.adapter.getFullPath(`${meta.folder}/${current.file}`);
@@ -319,6 +320,8 @@ export class ArtifactView extends ItemView {
     const ready = await preflight(this.plugin, connectionId);
     if (!ready) return;
     const html = await this.plugin.store.readVersion(meta, base);
+    // the file keeps track of its path if the artifact is renamed while the model answers
+    const note = this.app.vault.getFileByPath(meta.path);
     this.progress.el.show();
     const reply = await this.progress.run(
       this.plugin,
@@ -331,7 +334,8 @@ export class ArtifactView extends ItemView {
     );
     if (!reply) return;
     try {
-      const version = await this.plugin.store.addVersion(meta, reply.html, {
+      const current = (note && this.plugin.store.getArtifact(note.path)) || meta;
+      const version = await this.plugin.store.addVersion(current, reply.html, {
         request,
         base: base.version,
         connection: ready.connection.name,

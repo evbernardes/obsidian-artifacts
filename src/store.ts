@@ -1,6 +1,6 @@
 // Templates and artifacts as files in the vault.
 import { type App, getFrontMatterInfo, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
-import { type ArtifactMeta, type ArtifactVersion, nextVersion, readVersions, uniqueName, versionFile } from "./core/artifact";
+import { type ArtifactMeta, type ArtifactVersion, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
 import { type ArtifactTemplate, type FormValues, parseTemplate, TemplateError } from "./core/template";
 import type { ArtifactsSettings } from "./settings";
 import explorerTemplate from "../templates/Interactive explorer.md";
@@ -187,6 +187,25 @@ export class Store {
     if (spec.values) frontmatter.values = spec.values;
     const body = spec.prompt ? `\n## Prompt\n\n\`\`\`\`text\n${spec.prompt.trim()}\n\`\`\`\`\n` : "";
     return this.app.vault.create(`${folder}/${name}.md`, `---\n${stringifyYaml(frontmatter)}---\n${body}`);
+  }
+
+  /** Renames the note, and its folder when that carries the same name; returns the note's new path. */
+  async renameArtifact(meta: ArtifactMeta, name: string): Promise<string> {
+    const note = this.app.vault.getFileByPath(meta.path);
+    if (!note) throw new Error(`${meta.path} is missing`);
+    const next = safeName(name);
+    if (next === meta.name) return meta.path;
+    const folder = note.parent;
+    const whole = folder && folder.path !== this.artifactsFolder && folder.name === meta.name;
+    const folderPath = whole ? normalizePath(`${folder.parent?.path ?? ""}/${next}`) : meta.folder;
+    const path = normalizePath(`${meta.folder}/${next}.md`);
+    // both checked first, so a taken name doesn't leave the note renamed and the folder not
+    for (const target of whole ? [folderPath, path] : [path]) {
+      if (this.app.vault.getAbstractFileByPath(target)) throw new Error(`${target} already exists`);
+    }
+    await this.app.fileManager.renameFile(note, path);
+    if (whole) await this.app.fileManager.renameFile(folder, folderPath);
+    return note.path;
   }
 
   /** Trashes the artifact's folder, or only its own files when the folder holds others too. */

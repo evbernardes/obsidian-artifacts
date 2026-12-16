@@ -5,6 +5,7 @@
 .artifacts-error-text { color: var(--text-error); }
 .artifacts-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; }
 .artifacts-modal { width: min(940px, 95vw); }
+.artifacts-ask { width: 100%; }
 
 /* Template form */
 .artifacts-form { display: flex; flex-direction: column; max-height: min(78vh, 900px); }
