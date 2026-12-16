@@ -1,12 +1,13 @@
-import { type App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
-import { chat, checkConnection, type Connection, listModels, REASONING_EFFORTS } from "../core/connection";
+import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
+import { chat, checkConnection, type Connection, listModelInfo, type ModelInfo, REASONING_EFFORTS } from "../core/connection";
 import type ArtifactsPlugin from "../main";
 import { DEFAULT_GENERATION_PROMPT, DEFAULT_UPDATE_PROMPT, newConnection } from "../settings";
+import { ModelInfoModal } from "./modelInfo";
 import { errorMessage } from "./progress";
 
 export class ArtifactsSettingTab extends PluginSettingTab {
   /** Models listed per connection id, kept while the tab is open. */
-  private models = new Map<string, string[]>();
+  private models = new Map<string, ModelInfo[]>();
 
   constructor(app: App, private plugin: ArtifactsPlugin) {
     super(app, plugin);
@@ -147,9 +148,11 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     );
 
     const modelSetting = new Setting(box).setName("Model");
+    let infoButton: ExtraButtonComponent | null = null;
     modelSetting.addText((t) =>
       t.setValue(conn.model).onChange((v) => {
         conn.model = v.trim();
+        infoButton?.setDisabled(!conn.model);
         save();
       }),
     );
@@ -157,7 +160,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     if (listed?.length) {
       modelSetting.addDropdown((d) => {
         d.addOption("", "Pick…");
-        for (const m of listed) d.addOption(m, m);
+        for (const m of listed) d.addOption(m.id, m.id);
         d.onChange((v) => {
           if (!v) return;
           conn.model = v;
@@ -170,7 +173,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
       b.setButtonText("Models").onClick(async () => {
         b.setDisabled(true);
         try {
-          const models = await listModels(conn, plugin.apiKey(conn), plugin.http());
+          const models = await listModelInfo(conn, plugin.apiKey(conn), plugin.http());
           this.models.set(conn.id, models);
           this.display();
         } catch (error) {
@@ -179,6 +182,20 @@ export class ArtifactsSettingTab extends PluginSettingTab {
         }
       }),
     );
+    modelSetting.addExtraButton((b) => {
+      infoButton = b;
+      b.setIcon("info").setTooltip("Model details").setDisabled(!conn.model).onClick(() => {
+        const load = async () => {
+          let models = this.models.get(conn.id);
+          if (!models) {
+            models = await listModelInfo(conn, plugin.apiKey(conn), plugin.http());
+            this.models.set(conn.id, models);
+          }
+          return models;
+        };
+        new ModelInfoModal(this.app, conn.name, conn.model, load).open();
+      });
+    });
 
     new Setting(box).setName("Reasoning").addDropdown((d) => {
       for (const e of REASONING_EFFORTS) d.addOption(e, e || "not sent");

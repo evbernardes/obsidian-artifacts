@@ -99,18 +99,35 @@ async function send<T>(conn: Connection, request: () => Promise<T>): Promise<T> 
   }
 }
 
-/** The model ids the endpoint offers. */
-export async function listModels(conn: Connection, apiKey: string, http: Http): Promise<string[]> {
+export interface ModelInfo {
+  id: string;
+  /** Everything else the endpoint's /models entry carries. */
+  fields: Record<string, unknown>;
+}
+
+/** The models the endpoint offers, with what it reports about each. */
+export async function listModelInfo(conn: Connection, apiKey: string, http: Http): Promise<ModelInfo[]> {
   if (!apiBase(conn.baseUrl)) throw new ConnectionError("unreachable", `${conn.name} has no URL`);
   const timeoutMs = Math.min(conn.timeoutSeconds || 10, 10) * 1000;
   const response = await send(conn, () => http.get(`${apiBase(conn.baseUrl)}/models`, headers(apiKey), timeoutMs));
   if (response.status < 200 || response.status >= 300) throw problemFor(conn, response);
   try {
     const data = JSON.parse(response.text)?.data;
-    return (Array.isArray(data) ? data : []).map((m: { id?: unknown }) => String(m?.id ?? "")).filter(Boolean).sort();
+    return (Array.isArray(data) ? data : [])
+      .map((m: Record<string, unknown> | null) => {
+        const { id, object, ...fields } = m ?? {};
+        return { id: String(id ?? ""), fields };
+      })
+      .filter((m) => m.id)
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   } catch {
     throw new ConnectionError("bad_reply", `${conn.name}: /models did not return JSON`);
   }
+}
+
+/** The model ids the endpoint offers. */
+export async function listModels(conn: Connection, apiKey: string, http: Http): Promise<string[]> {
+  return (await listModelInfo(conn, apiKey, http)).map((m) => m.id);
 }
 
 /** Throws a ConnectionError when the endpoint can't be reached or doesn't offer the model. */

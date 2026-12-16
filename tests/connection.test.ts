@@ -1,7 +1,7 @@
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { apiBase, chat, checkConnection, ConnectionError, type Connection, SseParser } from "../src/core/connection";
+import { apiBase, chat, checkConnection, ConnectionError, type Connection, listModelInfo, SseParser } from "../src/core/connection";
 import { nodeHttp } from "../src/core/nodeHttp";
 
 let server: Server;
@@ -18,7 +18,7 @@ beforeAll(async () => {
         return;
       }
       if (req.url === "/v1/models") {
-        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ id: "m1" }, { id: "m0" }] }));
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [{ id: "m1", object: "model", max_model_len: 4096 }, { id: "m0" }] }));
         return;
       }
       if (req.url === "/v1/chat/completions") {
@@ -60,6 +60,15 @@ function conn(extra: Partial<Connection> = {}): Connection {
 describe("apiBase", () => {
   it("accepts a full chat URL", () => {
     expect(apiBase("http://x:8000/v1/chat/completions/")).toBe("http://x:8000/v1");
+  });
+});
+
+describe("listModelInfo", () => {
+  it("keeps what the endpoint reports", async () => {
+    expect(await listModelInfo(conn(), "", nodeHttp)).toEqual([
+      { id: "m0", fields: {} },
+      { id: "m1", fields: { max_model_len: 4096 } },
+    ]);
   });
 });
 
