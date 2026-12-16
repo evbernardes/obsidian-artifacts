@@ -93,6 +93,20 @@ export class ArtifactView extends ItemView {
         }
       }),
     );
+    const observer = new ResizeObserver(() => this.clearStatusBar());
+    observer.observe(this.chat);
+    this.register(() => observer.disconnect());
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.clearStatusBar()));
+  }
+
+  /** Obsidian's status bar floats over the bottom right of the window: keeps the composer above it. */
+  private clearStatusBar() {
+    this.chat.style.paddingBottom = "";
+    const bar = this.containerEl.ownerDocument.querySelector(".status-bar")?.getBoundingClientRect();
+    const chat = this.chat.getBoundingClientRect();
+    if (!bar?.height || !chat.height || chat.right <= bar.left) return;
+    const overlap = chat.bottom - bar.top;
+    if (overlap > 0) this.chat.style.paddingBottom = `${overlap + 8}px`;
   }
 
   /** Re-reads the note; the metadata cache may not have it yet right after creation. */
