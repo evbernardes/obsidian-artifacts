@@ -16,16 +16,17 @@ On Windows use a path like `"C:\Users\me\Vault"`. Then reload Obsidian and enabl
 
 ## Side pane
 
-The ribbon icon opens the Artifacts pane. It has four actions, a card per template, and the list of artifacts.
+The ribbon icon opens the Artifacts pane. A toggle at the top switches between **Artifacts** and **Templates**.
 
-| Action | Does |
+| Artifacts action | Does |
 | --- | --- |
 | New | Pick a template, fill its form, generate |
 | Import | Paste HTML, pick a file, or fetch a URL |
-| Templates | Open a template note, or start a new one |
 | Update | Open the chat of the artifact viewed last |
 
-Clicking a template card opens its form directly.
+Click an artifact to open it.
+
+In **Templates**, click a template to open its note. Each one also has a button for a new artifact, and **New template** starts from a copy of the default one.
 
 ## Connections
 

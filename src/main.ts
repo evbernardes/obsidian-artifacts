@@ -35,7 +35,7 @@ export default class ArtifactsPlugin extends Plugin {
     this.addCommand({ id: "open-browser", name: "Open artifact browser", callback: () => void this.openBrowser() });
     this.addCommand({ id: "new", name: "New artifact from template", callback: () => void this.createFromTemplate() });
     this.addCommand({ id: "import", name: "Import artifact", callback: () => void this.importArtifact() });
-    this.addCommand({ id: "edit-templates", name: "Edit templates", callback: () => void this.editTemplates() });
+    this.addCommand({ id: "edit-templates", name: "Edit templates", callback: () => void this.showTemplates() });
     this.addCommand({ id: "update", name: "Update artifact by chat", callback: () => void this.updateArtifact() });
     this.addCommand({
       id: "open-current",
@@ -174,16 +174,26 @@ export default class ArtifactsPlugin extends Plugin {
     }
   }
 
-  async editTemplates() {
-    const NEW = "+ New template";
-    const files = this.store.templateFiles();
-    const choice = await pick<TFile | string>(this.app, [...files, NEW], (f) => (typeof f === "string" ? f : f.basename), "Template to edit");
-    if (!choice) return;
+  /** The side pane on its Templates list. */
+  async showTemplates() {
+    await this.openBrowser();
+    const view = this.app.workspace.getLeavesOfType(BROWSER_VIEW)[0]?.view;
+    if (view instanceof BrowserView) await view.show("templates");
+  }
+
+  async editTemplate(file: TFile) {
     try {
-      const file = choice === NEW ? await this.store.newTemplate() : (choice as TFile);
       await this.app.workspace.getLeaf("tab").openFile(file);
     } catch (error) {
       this.notify(`Could not open the template: ${errorMessage(error)}`);
+    }
+  }
+
+  async newTemplate() {
+    try {
+      await this.editTemplate(await this.store.newTemplate());
+    } catch (error) {
+      this.notify(`Could not add a template: ${errorMessage(error)}`);
     }
   }
 
