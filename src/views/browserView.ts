@@ -1,8 +1,11 @@
 // The side pane: the artifacts, or the templates to manage.
 import { debounce, ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import type { ArtifactMeta } from "../core/artifact";
+import { jobLine, type JobStatus } from "../core/jobs";
 import type { ArtifactTemplate } from "../core/template";
+import type { Job } from "../jobs";
 import type ArtifactsPlugin from "../main";
+import { JobModal } from "../ui/jobModal";
 
 export const BROWSER_VIEW = "artifacts-browser";
 
@@ -19,6 +22,9 @@ interface TemplateRow {
 export class BrowserView extends ItemView {
   private mode: Mode = "artifacts";
   private filters: Record<Mode, string> = { artifacts: "", templates: "" };
+  /** Each job's status at the last render, and the lines of the rows showing one. */
+  private jobStatuses = new Map<string, JobStatus>();
+  private jobLines = new Map<string, HTMLElement>();
 
   constructor(leaf: WorkspaceLeaf, private plugin: ArtifactsPlugin) {
     super(leaf);
@@ -43,6 +49,21 @@ export class BrowserView extends ItemView {
     this.registerEvent(this.app.vault.on("delete", refresh));
     this.registerEvent(this.app.vault.on("rename", refresh));
     this.registerEvent(this.app.vault.on("create", refresh));
+    this.registerEvent(
+      this.plugin.jobs.on("change", (job) => {
+        // progress only moves the row's line; anything else redraws the list
+        if (!job || this.jobStatuses.get(job.record.id) !== job.record.status) refresh();
+        else this.jobLines.get(job.record.id)?.setText(this.jobText(job));
+      }),
+    );
+    this.registerInterval(
+      window.setInterval(() => {
+        for (const [id, line] of this.jobLines) {
+          const job = this.plugin.jobs.jobs.get(id);
+          if (job) line.setText(this.jobText(job));
+        }
+      }, 1000),
+    );
     await this.render();
   }
 
@@ -56,6 +77,8 @@ export class BrowserView extends ItemView {
     const templates = this.mode === "templates" ? await plugin.store.listTemplates() : null;
     const scroll = contentEl.scrollTop;
     contentEl.empty();
+    this.jobLines.clear();
+    this.jobStatuses = new Map([...plugin.jobs.jobs].map(([id, job]) => [id, job.record.status]));
 
     const toggle = contentEl.createDiv("artifacts-segmented artifacts-modes");
     for (const [mode, label] of [["artifacts", "Artifacts"], ["templates", "Templates"]] as const) {
@@ -75,7 +98,13 @@ export class BrowserView extends ItemView {
       action("plus", "New", () => void plugin.createFromTemplate());
       action("download", "Import", () => void plugin.importArtifact());
       action("message-square", "Update", () => void plugin.updateArtifact());
-      this.list(plugin.store.listArtifacts(), (a) => `${a.name} ${a.template}`, "None yet", (list, meta) => this.artifactItem(list, meta));
+      const pending = [...plugin.jobs.jobs.values()].filter((j) => j.record.kind === "generate").reverse();
+      this.list<Job | ArtifactMeta>(
+        [...pending, ...plugin.store.listArtifacts()],
+        (a) => ("record" in a ? a.record.title : `${a.name} ${a.template}`),
+        "None yet",
+        (list, row) => ("record" in row ? this.jobItem(list, row) : this.artifactItem(list, row)),
+      );
       contentEl.scrollTop = scroll;
       return;
     }
@@ -134,6 +163,27 @@ export class BrowserView extends ItemView {
       ["pencil", "Rename", () => void this.plugin.renameArtifact(meta)],
       ["trash-2", "Delete", () => void this.plugin.deleteArtifact(meta)],
     ]);
+  }
+
+  private jobText({ record, startedAt, content }: Job): string {
+    return jobLine(record.status, (Date.now() - startedAt) / 1000, content.length, record.error);
+  }
+
+  /** A generation that has no artifact yet. */
+  private jobItem(list: HTMLElement, job: Job) {
+    const { jobs } = this.plugin;
+    const { id, title, status } = job.record;
+    const running = status === "running";
+    const buttons: [string, string, () => void][] = running
+      ? [["x", "Cancel", () => void jobs.cancel(id)]]
+      : [
+          ["rotate-ccw", "Retry", () => void jobs.retry(id)],
+          ["x", "Dismiss", () => void jobs.dismiss(id)],
+        ];
+    const item = this.item(list, title, this.jobText(job), () => new JobModal(this.plugin, id).open(), buttons);
+    item.addClass(running ? "is-pending" : "is-broken");
+    const line = item.querySelector<HTMLElement>(".artifacts-item-meta");
+    if (running && line) this.jobLines.set(id, line);
   }
 
   private templateItem(list: HTMLElement, row: TemplateRow) {
