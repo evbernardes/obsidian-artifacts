@@ -1,4 +1,5 @@
 // What an artifact's note records, and the naming rules for its files.
+import type { FormValues } from "./template";
 
 export interface ArtifactVersion {
   version: number;
@@ -22,6 +23,19 @@ export interface ArtifactMeta {
   source: string;
   created: string;
   versions: ArtifactVersion[];
+}
+
+export interface NewArtifact {
+  name: string;
+  template: string;
+  source: string;
+  html: string;
+  request: string;
+  values?: FormValues;
+  prompt?: string;
+  connection?: string;
+  model?: string;
+  seconds?: number;
 }
 
 /** A file or folder name Obsidian and every OS accept. */

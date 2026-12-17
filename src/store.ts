@@ -1,6 +1,6 @@
 // Templates and artifacts as files in the vault.
 import { type App, getFrontMatterInfo, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
-import { type ArtifactMeta, type ArtifactVersion, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
+import { type ArtifactMeta, type ArtifactVersion, type NewArtifact, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
 import { type PageState, parseState, stateText } from "./core/pageState";
 import { type ArtifactTemplate, type FormValues, parseTemplate, TemplateError } from "./core/template";
 import type { ArtifactsSettings } from "./settings";
@@ -20,19 +20,6 @@ export interface TemplateListing {
   templates: ArtifactTemplate[];
   /** Notes in the templates folder that are not valid templates. */
   broken: TemplateError[];
-}
-
-export interface NewArtifact {
-  name: string;
-  template: string;
-  source: string;
-  html: string;
-  request: string;
-  values?: FormValues;
-  prompt?: string;
-  connection?: string;
-  model?: string;
-  seconds?: number;
 }
 
 function filesUnder(folder: TFolder | null): TFile[] {

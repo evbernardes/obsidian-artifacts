@@ -16,6 +16,24 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/** Sends the messages and returns the HTML of the reply; throws when there is none. */
+export async function requestHtml(
+  plugin: ArtifactsPlugin,
+  ready: Ready,
+  messages: ChatMessage[],
+  signal: AbortSignal,
+  onProgress: (content: string, reasoning: string) => void,
+): Promise<HtmlReply> {
+  const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
+  onProgress(result.content, result.reasoning);
+  const { html, problem } = extractHtml(result.content);
+  if (!html) {
+    const cut = result.finishReason === "length" ? " (stopped at the token limit)" : "";
+    throw new Error(`No page in the reply: ${problem}${cut}. The reply is under Output.`);
+  }
+  return { result, html };
+}
+
 export class ProgressBox {
   readonly el: HTMLElement;
   private status: HTMLElement;
@@ -51,8 +69,8 @@ export class ProgressBox {
     this.controller?.abort();
   }
 
-  private show(content: string, reasoning: string, seconds: number) {
-    const parts = [`${Math.round(seconds)} s`];
+  show(content: string, reasoning: string, seconds?: number) {
+    const parts = seconds === undefined ? [] : [`${Math.round(seconds)} s`];
     if (reasoning) parts.push(`thinking ${reasoning.length.toLocaleString()} chars`);
     parts.push(`${content.length.toLocaleString()} chars`);
     this.status.setText(parts.join(" · "));
@@ -66,6 +84,12 @@ export class ProgressBox {
     this.errorEl.show();
   }
 
+  /** The error of a job, hidden when empty. */
+  error(message: string) {
+    this.errorEl.setText(message);
+    this.errorEl.toggle(!!message);
+  }
+
   /** Sends the messages and returns the HTML of the reply, or null after showing why not. */
   async run(plugin: ArtifactsPlugin, ready: Ready, messages: ChatMessage[], label: string): Promise<HtmlReply | null> {
     this.errorEl.hide();
@@ -76,21 +100,12 @@ export class ProgressBox {
     this.status.setText(`${label} with ${ready.connection.name} (${ready.connection.model})…`);
     this.timer = window.setInterval(() => this.show(content, reasoning, (Date.now() - started) / 1000), 1000);
     try {
-      const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), {
-        signal: this.controller.signal,
-        onProgress: (c, r) => {
-          content = c;
-          reasoning = r;
-        },
+      const reply = await requestHtml(plugin, ready, messages, this.controller.signal, (c, r) => {
+        content = c;
+        reasoning = r;
       });
-      this.show(result.content, result.reasoning, result.seconds);
-      const { html, problem } = extractHtml(result.content);
-      if (!html) {
-        const cut = result.finishReason === "length" ? " (stopped at the token limit)" : "";
-        this.fail(`No page in the reply: ${problem}${cut}. The reply is under Output.`);
-        return null;
-      }
-      return { result, html };
+      this.show(content, reasoning, reply.result.seconds);
+      return reply;
     } catch (error) {
       this.show(content, reasoning, (Date.now() - started) / 1000);
       this.fail(error instanceof AbortedError ? "Stopped" : errorMessage(error));

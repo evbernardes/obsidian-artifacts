@@ -3,11 +3,12 @@ import type { ArtifactMeta } from "./core/artifact";
 import type { Connection, Http } from "./core/connection";
 import type { ArtifactTemplate } from "./core/template";
 import { platformHttp } from "./http";
+import { JobManager } from "./jobs";
 import { type ArtifactsSettings, DEFAULT_SETTINGS, DEFAULT_GENERATION_PROMPT, OLD_GENERATION_PROMPTS } from "./settings";
 import { Store } from "./store";
 import { type FormState, TemplateFormModal } from "./ui/form";
-import { GenerateModal } from "./ui/generate";
 import { ImportModal } from "./ui/import";
+import { JobModal } from "./ui/jobModal";
 import { askText, confirm, pick } from "./ui/pickers";
 import { preflight } from "./ui/preflight";
 import { errorMessage } from "./ui/progress";
@@ -19,6 +20,9 @@ import { BROWSER_VIEW, BrowserView } from "./views/browserView";
 export default class ArtifactsPlugin extends Plugin {
   declare settings: ArtifactsSettings;
   store!: Store;
+  jobs!: JobManager;
+  /** Names of the job windows now open. */
+  readonly jobWindows = new Set<string>();
   /** What was typed in each template's form, kept for this session. */
   private forms = new Map<string, FormState>();
   /** The artifact view focused last, for Update from the side pane. */
@@ -27,6 +31,8 @@ export default class ArtifactsPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
     this.store = new Store(this.app, () => this.settings);
+    this.jobs = new JobManager(this);
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.jobs.renamed(oldPath, file.path)));
 
     this.registerView(BROWSER_VIEW, (leaf) => new BrowserView(leaf, this));
     this.registerView(ARTIFACT_VIEW, (leaf) => new ArtifactView(leaf, this));
@@ -58,7 +64,12 @@ export default class ArtifactsPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.store.ensureTemplates().catch((error) => this.notify(`Could not add the default template: ${errorMessage(error)}`));
+      this.jobs.load().catch((error) => this.notify(`Could not read the unfinished jobs: ${errorMessage(error)}`));
     });
+  }
+
+  onunload() {
+    this.jobs?.abortAll();
   }
 
   async loadSettings() {
@@ -126,7 +137,7 @@ export default class ArtifactsPlugin extends Plugin {
     if (template) await this.generate(template);
   }
 
-  /** Form, connection check, generation, then the new artifact opens. */
+  /** Form, connection check, then the generation starts as a job. */
   async generate(template: ArtifactTemplate) {
     const state = this.forms.get(template.path) ?? TemplateFormModal.initialState(template);
     this.forms.set(template.path, state);
@@ -136,30 +147,40 @@ export default class ArtifactsPlugin extends Plugin {
     const ready = await preflight(this);
     if (!ready) return;
     const system = template.system || this.settings.generationPrompt;
-    const reply = await new GenerateModal(this, ready, [
-      { role: "system", content: system },
-      { role: "user", content: form.prompt },
-    ], form.name).generate();
-    if (!reply) return;
+    const job = await this.jobs.start(
+      {
+        kind: "generate",
+        title: form.name,
+        connectionId: ready.connection.id,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: form.prompt },
+        ],
+        create: {
+          name: form.name,
+          template: template.name,
+          source: "template",
+          request: `Generated from ${template.name}`,
+          values: form.values,
+          prompt: form.savedPrompt,
+        },
+      },
+      ready,
+    );
+    new JobModal(this, job.record.id).open();
+    this.forms.delete(template.path);
+  }
 
-    try {
-      const note = await this.store.createArtifact({
-        name: form.name,
-        template: template.name,
-        source: "template",
-        html: reply.html,
-        request: `Generated from ${template.name}`,
-        values: form.values,
-        prompt: form.savedPrompt,
-        connection: ready.connection.name,
-        model: ready.connection.model,
-        seconds: reply.result.seconds,
-      });
-      this.forms.delete(template.path);
-      await this.openArtifact(note.path);
-    } catch (error) {
-      this.notify(`Saving the artifact failed: ${errorMessage(error)}`);
+  /** A generated artifact opens when its window is still there, else a notice waits to be clicked. */
+  jobReady(name: string, path: string) {
+    if (this.jobWindows.has(name)) {
+      void this.openArtifact(path);
+      return;
     }
+    const message = createFragment((f) => {
+      f.createSpan({ text: `${name} is ready` }).addEventListener("click", () => void this.openArtifact(path));
+    });
+    new Notice(message, 0);
   }
 
   async importArtifact() {
