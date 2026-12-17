@@ -101,7 +101,15 @@ export default class ArtifactsPlugin extends Plugin {
   }
 
   async saveSettings() {
+    this.refreshChats();
     await this.saveData(this.settings);
+  }
+
+  /** Open chats show the connections as they are now. */
+  refreshChats() {
+    for (const leaf of this.app.workspace.getLeavesOfType(ARTIFACT_VIEW)) {
+      if (leaf.view instanceof ArtifactView) leaf.view.renderPickers();
+    }
   }
 
   notify(message: string) {

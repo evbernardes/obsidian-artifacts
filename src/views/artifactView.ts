@@ -16,6 +16,7 @@ import {
 import { type ArtifactMeta, type ArtifactVersion, baseOf, nextVersion } from "../core/artifact";
 import type { Attachment, Draft, Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
+import type { Connection } from "../core/connection";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import { clipText } from "../core/template";
@@ -72,6 +73,7 @@ export class ArtifactView extends ItemView {
   private messages!: HTMLElement;
   private input: HTMLTextAreaElement | null = null;
   private chips: HTMLElement | null = null;
+  private pickers: HTMLElement | null = null;
   private sendButton: HTMLButtonElement | null = null;
   private draft: Draft | null = null;
   /** The stage shows the draft rather than the selected version. */
@@ -270,6 +272,26 @@ export class ArtifactView extends ItemView {
     void this.loadDraft();
   }
 
+  /** The connection the chat sends with: the one picked here, else the default. */
+  private chosenConnection(): Connection | undefined {
+    return this.plugin.settings.connections.find((c) => c.id === ArtifactView.connectionId) ?? this.plugin.defaultConnection();
+  }
+
+  /** The composer's connection dropdown, rebuilt when the settings change. */
+  renderPickers() {
+    const el = this.pickers;
+    if (!el) return;
+    el.empty();
+    const conn = this.chosenConnection();
+    const select = el.createEl("select", { cls: "dropdown", attr: { "aria-label": "Connection" } });
+    for (const c of this.plugin.settings.connections) select.createEl("option", { value: c.id, text: c.name });
+    if (conn) select.value = conn.id;
+    select.addEventListener("change", () => {
+      ArtifactView.connectionId = select.value;
+      this.plugin.refreshChats();
+    });
+  }
+
   /** Shows a version about to appear in the note; the metadata cache event reloads the view. */
   select(path: string, version: number) {
     if (path !== this.path) return;
@@ -434,19 +456,15 @@ export class ArtifactView extends ItemView {
     setIcon(clip, "paperclip");
     clip.addEventListener("click", (event) => this.addFileMenu(event));
     this.chips = row.createDiv("artifacts-chips");
-    const connections = this.plugin.settings.connections;
-    const select = row.createEl("select", { cls: "dropdown" });
-    for (const c of connections) select.createEl("option", { value: c.id, text: c.name });
-    const preferred = connections.find((c) => c.id === ArtifactView.connectionId) ?? this.plugin.defaultConnection();
-    if (preferred) select.value = preferred.id;
-    select.addEventListener("change", () => (ArtifactView.connectionId = select.value));
+    this.pickers = row.createDiv("artifacts-pickers");
+    this.renderPickers();
     const send = row.createEl("button", { cls: "mod-cta", text: "Send" });
     this.sendButton = send;
 
     const run = async () => {
       const job = this.plugin.jobs.byTarget(this.path);
       if (job?.record.status === "running") this.plugin.jobs.stop(job.record.id);
-      else await this.send(select.value);
+      else await this.send(this.chosenConnection()?.id ?? "");
     };
     send.addEventListener("click", run);
     input.addEventListener("keydown", (e) => {

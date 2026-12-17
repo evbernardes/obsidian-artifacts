@@ -117,7 +117,8 @@
 .artifacts-chip button.clickable-icon { padding: 0; box-shadow: none; }
 .artifacts-composer textarea { width: 100%; resize: vertical; }
 .artifacts-composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.artifacts-composer-row select { max-width: 60%; }
+.artifacts-pickers { display: flex; gap: 6px; min-width: 0; }
+.artifacts-pickers select { max-width: 12em; }
 
 /* Narrow: chat under the page, before/after stacked */
 @container (max-width: 700px) {
