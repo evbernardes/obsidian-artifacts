@@ -1,6 +1,7 @@
 // Templates and artifacts as files in the vault.
 import { type App, getFrontMatterInfo, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
 import { type ArtifactMeta, type ArtifactVersion, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
+import { type PageState, parseState, stateText } from "./core/pageState";
 import { type ArtifactTemplate, type FormValues, parseTemplate, TemplateError } from "./core/template";
 import type { ArtifactsSettings } from "./settings";
 import explorerTemplate from "../templates/Interactive explorer.md";
@@ -170,6 +171,38 @@ export class Store {
     return this.app.vault.read(file);
   }
 
+  /** null when the artifact has no folder of its own. */
+  statePath(meta: ArtifactMeta): string | null {
+    return meta.folder === this.artifactsFolder ? null : `${meta.folder}/state.json`;
+  }
+
+  async readState(meta: ArtifactMeta): Promise<PageState> {
+    const path = this.statePath(meta);
+    if (!path || !(await this.app.vault.adapter.exists(path))) return {};
+    try {
+      return parseState(await this.app.vault.adapter.read(path));
+    } catch (error) {
+      throw new Error(`state.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async writeState(meta: ArtifactMeta, items: PageState): Promise<void> {
+    const path = this.statePath(meta);
+    if (path) await this.app.vault.adapter.write(path, stateText(items));
+  }
+
+  async clearState(meta: ArtifactMeta): Promise<void> {
+    const path = this.statePath(meta);
+    const file = path ? this.app.vault.getFileByPath(path) : null;
+    if (file) await this.app.fileManager.trashFile(file);
+  }
+
+  /** The files the artifact owns, besides the versions and the note. */
+  extraFiles(meta: ArtifactMeta): string[] {
+    const state = this.statePath(meta);
+    return state ? [state] : [];
+  }
+
   async createArtifact(spec: NewArtifact): Promise<TFile> {
     await this.ensureFolder(this.artifactsFolder);
     const name = uniqueName(spec.name, (n) => !!this.app.vault.getAbstractFileByPath(`${this.artifactsFolder}/${n}`));
@@ -210,7 +243,7 @@ export class Store {
 
   /** Trashes the artifact's folder, or only its own files when the folder holds others too. */
   async deleteArtifact(meta: ArtifactMeta): Promise<void> {
-    const own = new Set([meta.path, ...meta.versions.map((v) => `${meta.folder}/${v.file}`)]);
+    const own = new Set([meta.path, ...meta.versions.map((v) => `${meta.folder}/${v.file}`), ...this.extraFiles(meta)]);
     const folder = this.app.vault.getFolderByPath(meta.folder);
     const whole = folder && meta.folder !== this.artifactsFolder && folder.children.every((c) => own.has(c.path));
     const targets = whole ? [folder] : [...own].map((path) => this.app.vault.getFileByPath(path));

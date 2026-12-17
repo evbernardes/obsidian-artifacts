@@ -1,9 +1,10 @@
 // One artifact: its page in a sandboxed frame, the changes between versions,
 // and a chat that asks a connection for a new version.
-import { FileSystemAdapter, ItemView, Platform, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { debounce, type Debouncer, FileSystemAdapter, ItemView, Platform, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { type ArtifactMeta, type ArtifactVersion, baseOf } from "../core/artifact";
 import { lineDiff } from "../core/diff";
 import { frameHtml } from "../core/html";
+import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import type ArtifactsPlugin from "../main";
 import { preflight } from "../ui/preflight";
 import { errorMessage, ProgressBox } from "../ui/progress";
@@ -23,13 +24,13 @@ function isDark(el: HTMLElement): boolean {
   return el.ownerDocument.body.hasClass("theme-dark");
 }
 
-export function frame(parent: HTMLElement, html: string): HTMLIFrameElement {
+export function frame(parent: HTMLElement, html: string, storage?: PageState): HTMLIFrameElement {
   const el = parent.createEl("iframe", { cls: "artifacts-frame" });
   el.setAttribute("sandbox", SANDBOX);
   el.setAttribute("allow", "clipboard-write");
   // the frame's prefers-color-scheme follows this, not the OS setting
   el.style.colorScheme = isDark(parent) ? "dark" : "light";
-  el.srcdoc = frameHtml(html);
+  el.srcdoc = frameHtml(html, { storage });
   return el;
 }
 
@@ -50,6 +51,9 @@ export class ArtifactView extends ItemView {
   private progress: ProgressBox | null = null;
   private renderToken = 0;
   private dark = false;
+  private frames: HTMLIFrameElement[] = [];
+  /** What the shown artifact's pages saved, and its pending write to state.json. */
+  private pageState: { path: string; items: PageState; save: Debouncer<[], void> } | null = null;
 
   constructor(leaf: WorkspaceLeaf, private plugin: ArtifactsPlugin) {
     super(leaf);
@@ -75,6 +79,7 @@ export class ArtifactView extends ItemView {
     if (state.path && state.path !== this.path) {
       this.path = state.path;
       this.selected = 0;
+      this.dropPageState();
     }
     if (state.version) this.selected = state.version;
     if (state.chat) ArtifactView.chatOpen = true;
@@ -97,6 +102,7 @@ export class ArtifactView extends ItemView {
       this.app.vault.on("rename", (file, oldPath) => {
         if (oldPath === this.path) {
           this.path = file.path;
+          if (this.pageState?.path === oldPath) this.pageState.path = file.path;
           this.refresh();
         }
       }),
@@ -114,6 +120,56 @@ export class ArtifactView extends ItemView {
       }),
     );
     this.dark = isDark(this.contentEl);
+    this.registerDomEvent(window, "message", (e) => this.onFrameMessage(e));
+  }
+
+  async onClose() {
+    this.dropPageState();
+  }
+
+  /** Writes what is pending and forgets the artifact's state and frames. */
+  private dropPageState() {
+    this.pageState?.save.run();
+    this.pageState = null;
+    this.frames = [];
+  }
+
+  private async loadPageState(meta: ArtifactMeta): Promise<PageState> {
+    try {
+      return await this.plugin.store.readState(meta);
+    } catch (error) {
+      this.plugin.notify(`${meta.name}: state.json is unreadable, starting empty: ${errorMessage(error)}`);
+      return {};
+    }
+  }
+
+  private newPageState(path: string, items: PageState) {
+    // the note keeps track of its path if the artifact is renamed before the write
+    const note = this.app.vault.getFileByPath(path);
+    const write = async () => {
+      const meta = note && this.plugin.store.getArtifact(note.path);
+      if (!meta) return;
+      try {
+        await this.plugin.store.writeState(meta, state.items);
+      } catch (error) {
+        this.plugin.notify(`${meta.name}: saving state.json failed: ${errorMessage(error)}`);
+      }
+    };
+    const state = { path, items, save: debounce(() => void write(), 1000, true) };
+    return state;
+  }
+
+  private onFrameMessage(event: MessageEvent) {
+    const state = this.pageState;
+    if (!state || !this.frames.some((f) => f.contentWindow === event.source) || event.data?.type !== STATE_MESSAGE) return;
+    const entries = Object.entries(event.data.items ?? {}).filter(([, value]) => typeof value === "string");
+    const items = Object.fromEntries(entries) as PageState;
+    if (stateText(items).length > MAX_STATE_CHARS) {
+      this.plugin.notify(`${this.meta?.name}: the page's state is too large to save`);
+      return;
+    }
+    state.items = items;
+    state.save();
   }
 
   /** Obsidian's status bar floats over the bottom right of the window: keeps the composer above it. */
@@ -217,16 +273,23 @@ export class ArtifactView extends ItemView {
     try {
       const html = await this.plugin.store.readVersion(meta, current);
       const before = base && mode !== "page" ? await this.plugin.store.readVersion(meta, base) : "";
+      const loaded = this.pageState?.path === meta.path ? null : await this.loadPageState(meta);
       if (token !== this.renderToken) return;
+      if (loaded) {
+        this.pageState?.save.run();
+        this.pageState = this.newPageState(meta.path, loaded);
+      }
+      const storage = this.pageState?.items;
+      this.frames = [];
       this.stage.empty();
       this.stage.dataset.mode = mode;
       if (mode === "page") {
-        frame(this.stage, html);
+        this.frames.push(frame(this.stage, html, storage));
       } else if (mode === "compare") {
         for (const [label, text] of [[`v${base!.version}`, before], [`v${current.version}`, html]]) {
           const pane = this.stage.createDiv("artifacts-compare-pane");
           pane.createDiv({ cls: "artifacts-compare-label", text: label });
-          frame(pane, text);
+          this.frames.push(frame(pane, text, storage));
         }
       } else {
         this.renderDiff(before, html, base!, current);
