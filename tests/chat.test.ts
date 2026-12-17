@@ -9,7 +9,7 @@ const draft: Draft = {
     turn("user", "blue", { files: [{ name: "a.md", length: 5, text: "notes" }] }),
     turn("assistant", "Done.", { step: 1, edits: 1 }),
     turn("user", "red"),
-    turn("assistant", "", { error: "Stopped" }),
+    turn("assistant", "", { error: "Stopped", partial: "Half" }),
     turn("user", "green"),
   ],
 };
@@ -38,6 +38,8 @@ describe("chatLog", () => {
     expect(log[0].files).toEqual([{ name: "a.md", length: 5, text: "" }]);
     expect(log[1]).not.toHaveProperty("step");
     expect(log[1].edits).toBe(1);
+    expect(log[3]).not.toHaveProperty("partial");
+    expect(log[3].error).toBe("Stopped");
   });
 });
 

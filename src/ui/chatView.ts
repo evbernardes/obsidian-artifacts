@@ -30,15 +30,21 @@ function renderActions(bubble: HTMLElement, actions: TurnAction[]) {
 }
 
 /** A message that got no reply, and why. */
-export function renderFailure(el: HTMLElement, error: string, actions: TurnAction[]) {
+export function renderFailure(el: HTMLElement, error: string, actions: TurnAction[], more?: (bubble: HTMLElement) => void) {
   const bubble = el.createDiv("artifacts-message artifacts-bubble");
   bubble.createDiv({ cls: "artifacts-error", text: error });
+  more?.(bubble);
   renderActions(bubble, actions);
 }
 
 export function renderTurn(el: HTMLElement, turn: Turn, app: App, sourcePath: string, component: Component, actions: TurnAction[] = []) {
   if (turn.error) {
-    renderFailure(el, turn.error, actions);
+    const partial = turn.partial;
+    renderFailure(el, turn.error, actions, partial ? (bubble) => {
+      const details = bubble.createEl("details");
+      details.createEl("summary", { text: `Partial reply · ${partial.length.toLocaleString("en-US")} chars` });
+      void MarkdownRenderer.render(app, partial, details.createDiv("artifacts-bubble-prose"), sourcePath, component);
+    } : undefined);
     return;
   }
   const bubble = el.createDiv("artifacts-message artifacts-bubble");

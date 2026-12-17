@@ -18,6 +18,8 @@ export interface Turn {
   edits?: number;
   wholePage?: boolean;
   error?: string;
+  /** assistant, with error: what arrived before the reply failed. */
+  partial?: string;
   connection?: string;
   model?: string;
   seconds?: number;
@@ -50,7 +52,7 @@ export function buildChatMessages(system: string, turns: Turn[], page: string, l
 
 /** What a committed version keeps: turns without file texts or steps. */
 export function chatLog(draft: Draft): Turn[] {
-  return draft.turns.map(({ step: _, files, ...turn }) => (files ? { ...turn, files: files.map((f) => ({ ...f, text: "" })) } : turn));
+  return draft.turns.map(({ step: _, partial: __, files, ...turn }) => (files ? { ...turn, files: files.map((f) => ({ ...f, text: "" })) } : turn));
 }
 
 /** draft.json's text → the draft; throws on a bad shape. */

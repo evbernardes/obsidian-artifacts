@@ -118,7 +118,7 @@ The chat button opens a conversation about the artifact. Questions get answers w
 
 Other icons share the artifact on the network (desktop; see: [Sharing](#sharing)), open the note and open the page in the browser (desktop).
 
-New artifacts and changes run in the background: closing the window or the tab doesn't stop them. A running one shows in the list, where Cancel stops it; one cut off by a restart shows as interrupted, with Retry to send it again.
+New artifacts and changes run in the background: closing the window or the tab doesn't stop them. A running one shows in the list, where Cancel stops it; one cut off by a restart shows as interrupted, with Retry to send it again. A reply cut off midway keeps what arrived, folded under its error.
 
 Pages run sandboxed. What a page saves in its browser storage, such as theme or ticked boxes, is kept per artifact in `state.json`, shared by all its versions; the reset button in the toolbar clears it. The clipboard may be refused.
 

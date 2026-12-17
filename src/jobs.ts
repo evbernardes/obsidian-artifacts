@@ -133,12 +133,12 @@ const HANDLERS: Record<JobKind, JobHandler> = {
       await plugin.store.writeDraft(meta, draft);
       record.messages = await chatMessages(plugin, meta, draft);
     },
-    async fail(plugin, { record }, ready, error) {
+    async fail(plugin, { record, content }, ready, error) {
       const meta = plugin.store.getArtifact(record.target!);
       const draft = meta && (await plugin.store.readDraft(meta));
       if (!meta || draft?.turns[draft.turns.length - 1]?.role !== "user") return;
       const { name, model } = ready.connection;
-      draft.turns.push({ role: "assistant", text: "", error, connection: name, model, created: new Date().toISOString() });
+      draft.turns.push({ role: "assistant", text: "", error, ...(content.trim() ? { partial: content } : {}), connection: name, model, created: new Date().toISOString() });
       await plugin.store.writeDraft(meta, draft);
     },
   },
