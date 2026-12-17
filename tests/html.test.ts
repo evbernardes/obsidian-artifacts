@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractHtml } from "../src/core/html";
+import { extractHtml, frameHtml, injectFirst } from "../src/core/html";
 import { baseOf, nextVersion, readVersions, safeName, uniqueName } from "../src/core/artifact";
 import { lineDiff } from "../src/core/diff";
 
@@ -64,5 +64,26 @@ describe("artifact names and versions", () => {
     expect(baseOf(versions, versions[2])?.version).toBe(1);
     expect(baseOf(versions, versions[1])?.version).toBe(1);
     expect(baseOf(versions, versions[0])).toBeNull();
+  });
+});
+
+describe("frameHtml", () => {
+  const page = '<!DOCTYPE html><html><head lang="x"><script>use()</script></head><body></body></html>';
+
+  it("puts a script after <head>, else after <html>, else at the start", () => {
+    expect(injectFirst('<html><head lang="x"><title>t</title>', "!")).toBe('<html><head lang="x">!<title>t</title>');
+    expect(injectFirst("<html><body><header>", "!")).toBe("<html>!<body><header>");
+    expect(injectFirst("<p>x</p>", "!")).toBe("!<p>x</p>");
+  });
+
+  it("fills the storage before the page's scripts, without letting a value close the script", () => {
+    const framed = frameHtml(page, { storage: { k: "</script><b>" } });
+    expect(framed).toContain('<head lang="x"><script>');
+    expect(framed.indexOf("</script>")).toBeGreaterThan(framed.indexOf("defineProperty"));
+    expect(framed).not.toContain("</script><b>");
+  });
+
+  it("adds no storage script without storage", () => {
+    expect(frameHtml(page)).not.toContain("localStorage");
   });
 });

@@ -1,4 +1,5 @@
 // Getting the HTML document out of a model's reply.
+import { type PageState, STATE_MESSAGE } from "./pageState";
 
 export interface Extracted {
   html: string | null;
@@ -42,7 +43,42 @@ addEventListener("click", (event) => {
 });
 </script>`;
 
-/** The page as the frame shows it, with its links made to work there. */
-export function frameHtml(html: string): string {
-  return `${html}\n${LINK_SCRIPT}`;
+// The sandboxed frame has no storage of its own: these stand in for it, and the view
+// is sent what localStorage holds so it can keep it.
+function storageScript(items: PageState): string {
+  return `<script>
+(() => {
+  let timer, local;
+  const send = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => parent.postMessage({ type: "${STATE_MESSAGE}", items: Object.fromEntries(local.map) }, "*"), 300);
+  };
+  class MemoryStorage {
+    constructor(items, changed) { this.map = new Map(Object.entries(items)); this.changed = changed; }
+    getItem(key) { return this.map.get(String(key)) ?? null; }
+    setItem(key, value) { this.map.set(String(key), String(value)); this.changed?.(); }
+    removeItem(key) { this.map.delete(String(key)); this.changed?.(); }
+    clear() { this.map.clear(); this.changed?.(); }
+    key(i) { return [...this.map.keys()][i] ?? null; }
+    get length() { return this.map.size; }
+  }
+  local = new MemoryStorage(${JSON.stringify(items).replace(/</g, "\\u003c")}, send);
+  const session = new MemoryStorage({});
+  Object.defineProperty(window, "localStorage", { configurable: true, get: () => local });
+  Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => session });
+})();
+</script>`;
+}
+
+/** Puts the script right after <head>, else after <html>, else at the start. */
+export function injectFirst(html: string, script: string): string {
+  const tag = /<head(\s[^>]*)?>/i.exec(html) ?? /<html(\s[^>]*)?>/i.exec(html);
+  const at = tag ? tag.index + tag[0].length : 0;
+  return html.slice(0, at) + script + html.slice(at);
+}
+
+/** The page as the frame shows it, with its links made to work there and, given `storage`, its storage filled. */
+export function frameHtml(html: string, options: { storage?: PageState } = {}): string {
+  const page = options.storage ? injectFirst(html, storageScript(options.storage)) : html;
+  return `${page}\n${LINK_SCRIPT}`;
 }
