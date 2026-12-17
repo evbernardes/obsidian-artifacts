@@ -159,6 +159,28 @@ export async function checkConnection(conn: Connection, apiKey: string, http: Ht
   return models;
 }
 
+/** Sends a one-token request without reasoning_effort, then one per effort.
+ * Returns the efforts refused (HTTP 400 or 422) with the endpoint's message;
+ * throws a ConnectionError when the plain request fails or another status comes back. */
+export async function checkEfforts(conn: Connection, apiKey: string, http: Http): Promise<Record<string, string>> {
+  if (!conn.model.trim()) throw new ConnectionError("no_model", `${conn.name} has no model set`);
+  const url = `${apiBase(conn.baseUrl)}/chat/completions`;
+  const timeoutMs = Math.min(conn.timeoutSeconds || 60, 60) * 1000;
+  const body = { model: conn.model, messages: [{ role: "user", content: "Hi" }], max_tokens: 1, stream: false };
+  const post = (extra: Record<string, unknown>) =>
+    send(conn, () => http.post(url, headers(apiKey), JSON.stringify({ ...body, ...extra }), { timeoutMs }));
+  const plain = await post({});
+  if (plain.status < 200 || plain.status >= 300) throw problemFor(conn, plain);
+  const refused: Record<string, string> = {};
+  for (const effort of REASONING_EFFORTS.filter(Boolean)) {
+    const response = await post({ reasoning_effort: effort });
+    if (response.status >= 200 && response.status < 300) continue;
+    if (response.status === 400 || response.status === 422) refused[effort] = errorText(conn, response);
+    else throw problemFor(conn, response);
+  }
+  return refused;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;

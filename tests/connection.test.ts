@@ -1,7 +1,7 @@
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { apiBase, chat, checkConnection, ConnectionError, type Connection, listModelInfo, SseParser } from "../src/core/connection";
+import { apiBase, chat, checkConnection, checkEfforts, ConnectionError, type Connection, listModelInfo, SseParser } from "../src/core/connection";
 import { nodeHttp } from "../src/core/nodeHttp";
 
 let server: Server;
@@ -24,6 +24,17 @@ beforeAll(async () => {
       if (req.url === "/v1/chat/completions") {
         lastBody = JSON.parse(body);
         if (lastBody.model === "slow") return; // never answers
+        if (lastBody.stream === false && (lastBody.model === "picky" || lastBody.model === "broken")) {
+          const effort = lastBody.reasoning_effort;
+          if (lastBody.model === "picky" && (effort === "xhigh" || effort === "max")) {
+            res.writeHead(400).end(JSON.stringify({ error: { message: `Unsupported value: ${effort}` } }));
+          } else if (lastBody.model === "broken" && effort === "low") {
+            res.writeHead(500).end("boom");
+          } else {
+            res.writeHead(200, { "Content-Type": "application/json" }).end('{"choices":[{"message":{"content":"H"},"finish_reason":"length"}]}');
+          }
+          return;
+        }
         if (lastBody.model === "empty") {
           res.writeHead(200, { "Content-Type": "text/event-stream" });
           res.end('data: {"choices":[{"delta":{"reasoning_content":"hmm"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
@@ -100,6 +111,31 @@ describe("checkConnection", () => {
     const error = await checkConnection(conn({ baseUrl: "http://127.0.0.1:1/v1" }), "", nodeHttp).catch((e) => e);
     expect(error.kind).toBe("unreachable");
     expect(error.message).toMatch(/ECONNREFUSED/);
+  });
+});
+
+describe("checkEfforts", () => {
+  it("lists the efforts the endpoint refused", async () => {
+    const refused = await checkEfforts(conn({ model: "picky" }), "", nodeHttp);
+    expect(Object.keys(refused)).toEqual(["xhigh", "max"]);
+    expect(refused.xhigh).toContain("Unsupported value");
+    expect(lastBody).toMatchObject({ max_tokens: 1, stream: false });
+  });
+
+  it("fails on another status", async () => {
+    const error = await checkEfforts(conn({ model: "broken" }), "", nodeHttp).catch((e) => e);
+    expect(error).toBeInstanceOf(ConnectionError);
+    expect(error.kind).toBe("http");
+  });
+
+  it("stops when the plain request fails", async () => {
+    const error = await checkEfforts(conn({ model: "picky" }), "bad", nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("needs_key");
+  });
+
+  it("needs a model", async () => {
+    const error = await checkEfforts(conn({ model: "" }), "", nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("no_model");
   });
 });
 

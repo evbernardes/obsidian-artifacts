@@ -1,8 +1,9 @@
 import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
-import { chat, checkConnection, type Connection, effortOf, listModelInfo, type ModelInfo, REASONING_EFFORTS, setEffort } from "../core/connection";
+import { chat, checkConnection, checkEfforts, type Connection, listModelInfo, type ModelInfo, setEffort } from "../core/connection";
 import type ArtifactsPlugin from "../main";
 import type { Sharing } from "../share";
 import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, newConnection } from "../settings";
+import { fillEfforts } from "./effort";
 import { ModelInfoModal } from "./modelInfo";
 import { errorMessage } from "./progress";
 
@@ -178,10 +179,12 @@ export class ArtifactsSettingTab extends PluginSettingTab {
 
     const modelSetting = new Setting(box).setName("Model");
     let infoButton: ExtraButtonComponent | null = null;
+    let effortSelect: HTMLSelectElement | null = null;
     modelSetting.addText((t) =>
       t.setValue(conn.model).onChange((v) => {
         conn.model = v.trim();
         infoButton?.setDisabled(!conn.model);
+        if (effortSelect) fillEfforts(effortSelect, conn);
         save();
       }),
     );
@@ -226,14 +229,34 @@ export class ArtifactsSettingTab extends PluginSettingTab {
       });
     });
 
-    new Setting(box).setName("Reasoning").addDropdown((d) => {
-      for (const e of REASONING_EFFORTS) d.addOption(e, e || "not sent");
-      if (!REASONING_EFFORTS.includes(effortOf(conn))) d.addOption(effortOf(conn), effortOf(conn));
-      d.setValue(effortOf(conn)).onChange((v) => {
-        setEffort(conn, v);
-        save();
+    new Setting(box).setName("Reasoning")
+      .addDropdown((d) => {
+        effortSelect = d.selectEl;
+        fillEfforts(d.selectEl, conn);
+        d.onChange((v) => {
+          setEffort(conn, v);
+          save();
+        });
+      })
+      .addButton((b) => {
+        const checked = conn.perModel[conn.model]?.checked;
+        b.setButtonText("Check").setTooltip(checked ? `Checked ${checked.slice(0, 10)}` : "Not checked").setDisabled(!conn.model).onClick(async () => {
+          b.setDisabled(true);
+          show("Checking reasoning efforts…", true);
+          try {
+            const refused = await checkEfforts(conn, plugin.apiKey(conn), plugin.http());
+            const entry = (conn.perModel[conn.model] ??= { effort: "" });
+            Object.assign(entry, { refused, checked: new Date().toISOString() });
+            save();
+            if (effortSelect) fillEfforts(effortSelect, conn);
+            const names = Object.keys(refused);
+            show(`${conn.model}: ${names.length ? `refused ${names.join(", ")}` : "all accepted"}`, true);
+          } catch (error) {
+            show(errorMessage(error), false);
+          }
+          b.setDisabled(false);
+        });
       });
-    });
     new Setting(box).setName("Max tokens").addText((t) => {
       t.inputEl.type = "number";
       t.setPlaceholder("Endpoint default").setValue(conn.maxTokens > 0 ? String(conn.maxTokens) : "").onChange((v) => {

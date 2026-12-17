@@ -34,6 +34,8 @@ The editor has the template's details, its fields and its prompt. **Open note** 
 
 Settings → Artifacts → Connections. Each connection has a URL (such as `http://localhost:8000/v1`), a model, a reasoning effort for each model, max tokens and a timeout. **Models** lists what the endpoint offers, and **Test** sends a short hello. The info button beside the model shows what the endpoint reports about it, such as context length or input types; many endpoints report only the name.
 
+**Check** beside Reasoning sends one short request per effort and greys out the ones the endpoint refuses. A server that ignores the setting accepts them all.
+
 API keys live in Obsidian's keychain, on each device, never in the vault. Pick or create one with the API key field.
 
 Before each run the plugin checks that the URL answers and offers the model. If not, it shows why and offers the other connections, or the endpoint's other models.
