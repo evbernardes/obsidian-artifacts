@@ -1,6 +1,7 @@
 import { Notice, Plugin, TFile } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import type { Connection, Http } from "./core/connection";
+import { migrateSettings } from "./core/migrate";
 import type { ArtifactTemplate } from "./core/template";
 import { platformHttp } from "./http";
 import { JobManager } from "./jobs";
@@ -73,11 +74,24 @@ export default class ArtifactsPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const raw: Record<string, unknown> = (await this.loadData()) ?? {};
+    const { settings, notes } = migrateSettings(raw);
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, settings);
+    if (settings !== raw) await this.saveMigrated(notes);
     if (OLD_GENERATION_PROMPTS.includes(this.settings.generationPrompt)) {
       this.settings.generationPrompt = DEFAULT_GENERATION_PROMPT;
       await this.saveSettings();
     }
+  }
+
+  /** Keeps a copy of data.json as it was before writing the migrated settings. */
+  private async saveMigrated(notes: string[]) {
+    const data = `${this.manifest.dir}/data.json`;
+    const backup = `${data}.bak-${new Date().toISOString().slice(0, 10)}`;
+    const { adapter } = this.app.vault;
+    if (!(await adapter.exists(backup))) await adapter.copy(data, backup);
+    await this.saveSettings();
+    for (const note of notes) this.notify(note.replace("<backup>", backup));
   }
 
   async saveSettings() {

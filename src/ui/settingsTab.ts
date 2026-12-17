@@ -1,7 +1,7 @@
 import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
 import { chat, checkConnection, type Connection, listModelInfo, type ModelInfo, REASONING_EFFORTS } from "../core/connection";
 import type ArtifactsPlugin from "../main";
-import { DEFAULT_GENERATION_PROMPT, DEFAULT_UPDATE_PROMPT, newConnection } from "../settings";
+import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, newConnection } from "../settings";
 import { ModelInfoModal } from "./modelInfo";
 import { errorMessage } from "./progress";
 
@@ -64,10 +64,10 @@ export class ArtifactsSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Instructions").setHeading();
     this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
-    this.prompt(containerEl, "Update by chat", "updatePrompt", DEFAULT_UPDATE_PROMPT);
+    this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
   }
 
-  private prompt(el: HTMLElement, name: string, key: "generationPrompt" | "updatePrompt", fallback: string) {
+  private prompt(el: HTMLElement, name: string, key: "generationPrompt" | "chatPrompt", fallback: string) {
     const settings = this.plugin.settings;
     let reset: HTMLButtonElement;
     new Setting(el)

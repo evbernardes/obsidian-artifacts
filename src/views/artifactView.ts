@@ -6,6 +6,7 @@ import { lineDiff } from "../core/diff";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import type ArtifactsPlugin from "../main";
+import { OLD_UPDATE_PROMPT } from "../settings";
 import { confirm } from "../ui/pickers";
 import { preflight } from "../ui/preflight";
 import { errorMessage, ProgressBox } from "../ui/progress";
@@ -477,7 +478,7 @@ export class ArtifactView extends ItemView {
         title: meta.name,
         connectionId: ready.connection.id,
         messages: [
-          { role: "system", content: this.plugin.settings.updatePrompt },
+          { role: "system", content: OLD_UPDATE_PROMPT },
           { role: "user", content: `Current page (v${base.version}):\n\n\`\`\`html\n${html}\n\`\`\`\n\nChange: ${request}` },
         ],
         target: note?.path ?? meta.path,

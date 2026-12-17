@@ -7,7 +7,7 @@ export interface ArtifactsSettings {
   /** Id of the connection used unless another is picked. */
   defaultConnection: string;
   generationPrompt: string;
-  updatePrompt: string;
+  chatPrompt: string;
 }
 
 export const DEFAULT_GENERATION_PROMPT = `You build single-file web pages that open in a sandboxed frame inside Obsidian.
@@ -27,9 +27,22 @@ export const OLD_GENERATION_PROMPTS = [
 - Finish the page: real content and working controls, not a mockup or placeholders.`,
 ];
 
-export const DEFAULT_UPDATE_PROMPT = `You edit a single-file HTML page that opens in a sandboxed frame inside Obsidian.
+/** The one-shot update instructions the chat replaced, as settings saved them. */
+export const OLD_UPDATE_PROMPT = `You edit a single-file HTML page that opens in a sandboxed frame inside Obsidian.
 - Apply the requested change and keep everything else as it is: content, structure, style and behaviour.
 - Reply with the complete updated HTML document, from <!DOCTYPE html> to </html>, in a single \`\`\`html code block, and nothing else.`;
+
+export const DEFAULT_CHAT_PROMPT = `You help change a single-file HTML page that opens in a sandboxed frame inside Obsidian. The current page is in the last message.
+- Answer questions and discuss in short plain prose. Change the page only when asked.
+- To change it, reply with edit blocks, as many as needed, each:
+\<<<<<<< SEARCH
+exact lines copied from the current page
+\=======
+the lines that replace them
+\>>>>>>> REPLACE
+- SEARCH must match the page exactly and only once: copy a few unique lines, not large parts.
+- Only when most of the page changes, reply instead with the whole page, from <!DOCTYPE html> to </html>, in one \`\`\`html code block.
+- Keep everything not asked for as it is.`;
 
 export const DEFAULT_SETTINGS: ArtifactsSettings = {
   artifactsFolder: "Artifacts",
@@ -37,7 +50,7 @@ export const DEFAULT_SETTINGS: ArtifactsSettings = {
   connections: [],
   defaultConnection: "",
   generationPrompt: DEFAULT_GENERATION_PROMPT,
-  updatePrompt: DEFAULT_UPDATE_PROMPT,
+  chatPrompt: DEFAULT_CHAT_PROMPT,
 };
 
 export function newConnection(): Connection {
