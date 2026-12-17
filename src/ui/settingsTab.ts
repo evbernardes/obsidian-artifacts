@@ -1,5 +1,5 @@
 import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
-import { chat, checkConnection, type Connection, listModelInfo, type ModelInfo, REASONING_EFFORTS } from "../core/connection";
+import { chat, checkConnection, type Connection, effortOf, listModelInfo, type ModelInfo, REASONING_EFFORTS, setEffort } from "../core/connection";
 import type ArtifactsPlugin from "../main";
 import type { Sharing } from "../share";
 import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, newConnection } from "../settings";
@@ -228,9 +228,9 @@ export class ArtifactsSettingTab extends PluginSettingTab {
 
     new Setting(box).setName("Reasoning").addDropdown((d) => {
       for (const e of REASONING_EFFORTS) d.addOption(e, e || "not sent");
-      if (!REASONING_EFFORTS.includes(conn.reasoningEffort)) d.addOption(conn.reasoningEffort, conn.reasoningEffort);
-      d.setValue(conn.reasoningEffort).onChange((v) => {
-        conn.reasoningEffort = v;
+      if (!REASONING_EFFORTS.includes(effortOf(conn))) d.addOption(effortOf(conn), effortOf(conn));
+      d.setValue(effortOf(conn)).onChange((v) => {
+        setEffort(conn, v);
         save();
       });
     });

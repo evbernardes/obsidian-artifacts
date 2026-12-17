@@ -61,7 +61,7 @@ afterAll(() => {
 });
 
 function conn(extra: Partial<Connection> = {}): Connection {
-  return { id: "c", name: "Test", baseUrl: base, model: "m1", reasoningEffort: "high", maxTokens: 100, timeoutSeconds: 5, apiKeySecret: "", ...extra };
+  return { id: "c", name: "Test", baseUrl: base, model: "m1", perModel: { m1: { effort: "high" } }, maxTokens: 100, timeoutSeconds: 5, apiKeySecret: "", ...extra };
 }
 
 describe("apiBase", () => {
@@ -112,6 +112,11 @@ describe("chat", () => {
     expect(result.finishReason).toBe("stop");
     expect(seen.length).toBeGreaterThan(1);
     expect(lastBody).toMatchObject({ model: "m1", stream: true, reasoning_effort: "high", max_tokens: 100 });
+  });
+
+  it("sends no reasoning_effort for a model without one", async () => {
+    await chat(conn({ model: "m0" }), "", [{ role: "user", content: "Hi" }], nodeHttp);
+    expect(lastBody).not.toHaveProperty("reasoning_effort");
   });
 
   it("explains an empty answer cut by the token limit", async () => {

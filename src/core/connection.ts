@@ -1,14 +1,23 @@
 // OpenAI-compatible connections: checking them, listing models, chatting.
 // The transport is passed in, so this file runs in tests without Obsidian.
 
+export interface ModelSettings {
+  /** Sent as reasoning_effort when not empty. */
+  effort: string;
+  /** From the last Check: the efforts the endpoint refused, with its message. Absent until checked. */
+  refused?: Record<string, string>;
+  /** ISO date of the last Check. */
+  checked?: string;
+}
+
 export interface Connection {
   id: string;
   name: string;
   /** Endpoint base, such as http://localhost:8000/v1 */
   baseUrl: string;
   model: string;
-  /** Sent as reasoning_effort when not empty. */
-  reasoningEffort: string;
+  /** Per model id: what is sent with it and what the endpoint accepts. */
+  perModel: Record<string, ModelSettings>;
   /** Sent as max_tokens when above 0. */
   maxTokens: number;
   /** How long to wait for the first byte, and between two bytes of a reply. */
@@ -18,6 +27,15 @@ export interface Connection {
 }
 
 export const REASONING_EFFORTS = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The effort set for the connection's current model, "" for none. */
+export function effortOf(conn: Connection): string {
+  return conn.perModel[conn.model]?.effort ?? "";
+}
+
+export function setEffort(conn: Connection, effort: string): void {
+  (conn.perModel[conn.model] ??= { effort: "" }).effort = effort;
+}
 
 export interface HttpResponse {
   status: number;
@@ -199,7 +217,8 @@ function textOf(content: unknown): string {
 export async function chat(conn: Connection, apiKey: string, messages: ChatMessage[], http: Http, options: ChatOptions = {}): Promise<ChatResult> {
   const started = Date.now();
   const body: Record<string, unknown> = { model: conn.model, messages, stream: http.streams };
-  if (conn.reasoningEffort) body.reasoning_effort = conn.reasoningEffort;
+  const effort = effortOf(conn);
+  if (effort) body.reasoning_effort = effort;
   const maxTokens = options.maxTokens ?? conn.maxTokens;
   if (maxTokens > 0) body.max_tokens = maxTokens;
 

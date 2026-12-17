@@ -59,7 +59,7 @@ export function newConnection(): Connection {
     name: "New connection",
     baseUrl: "http://localhost:8000/v1",
     model: "",
-    reasoningEffort: "",
+    perModel: {},
     maxTokens: 0,
     timeoutSeconds: 300,
     apiKeySecret: "",
