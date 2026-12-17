@@ -124,20 +124,6 @@ const HANDLERS: Record<JobKind, JobHandler> = {
       plugin.jobReady(record.title, note.path);
     }),
   },
-  update: {
-    run: pageRun(async (plugin, { record }, ready, reply) => {
-      const meta = plugin.store.getArtifact(record.target!);
-      if (!meta) throw new Error("the artifact was deleted");
-      const version = await plugin.store.addVersion(meta, reply.html, {
-        request: record.request!,
-        base: record.base,
-        connection: ready.connection.name,
-        model: ready.connection.model,
-        seconds: reply.result.seconds,
-      });
-      plugin.versionAdded(meta.path, version.version);
-    }),
-  },
   chat: {
     run: runChatTurn,
     async prepare(plugin, record) {
@@ -185,16 +171,23 @@ export class JobManager extends Events {
     const { adapter } = this.plugin.app.vault;
     if (!(await adapter.exists(this.folder))) return;
     const records: JobRecord[] = [];
+    const dropped: string[] = [];
     for (const path of (await adapter.list(this.folder)).files) {
       if (!path.endsWith(".json")) continue;
       try {
         const record = JSON.parse(await adapter.read(path)) as JobRecord;
         if (!record.id || !record.title || !Array.isArray(record.messages)) throw new Error("not a job record");
-        if (record.device === this.device && !this.jobs.has(record.id)) records.push(record);
+        if (record.device !== this.device || this.jobs.has(record.id)) continue;
+        // the one-shot updates the chat replaced
+        if ((record.kind as string) === "update") {
+          await adapter.remove(path);
+          dropped.push(record.title);
+        } else records.push(record);
       } catch (error) {
         this.plugin.notify(`Skipped the job record ${path}: ${errorMessage(error)}`);
       }
     }
+    if (dropped.length) this.plugin.notify(`Dropped the unfinished updates of ${dropped.join(", ")}: ask again in the chat`);
     markInterrupted(records, this.device).forEach((record, i) => {
       this.jobs.set(record.id, { record, controller: null, content: record.content ?? "", reasoning: "", startedAt: 0 });
       if (record !== records[i]) void this.save(record);

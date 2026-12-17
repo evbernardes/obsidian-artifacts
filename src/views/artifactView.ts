@@ -1,28 +1,36 @@
 // One artifact: its page in a sandboxed frame, the changes between versions,
 // and a chat that asks a connection for a new version.
-import { debounce, type Debouncer, FileSystemAdapter, ItemView, Platform, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import {
+  Component,
+  debounce,
+  type Debouncer,
+  FileSystemAdapter,
+  ItemView,
+  Menu,
+  Platform,
+  setIcon,
+  type TFile,
+  type ViewStateResult,
+  type WorkspaceLeaf,
+} from "obsidian";
 import { type ArtifactMeta, type ArtifactVersion, baseOf } from "../core/artifact";
+import type { Attachment, Draft } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
+import { clipText } from "../core/template";
+import { chatMessages, type Job } from "../jobs";
 import type ArtifactsPlugin from "../main";
-import { OLD_UPDATE_PROMPT } from "../settings";
-import { confirm } from "../ui/pickers";
+import { fileChip, renderFailure, renderLive, renderTurn, type TurnAction } from "../ui/chatView";
+import { confirm, pick } from "../ui/pickers";
 import { preflight } from "../ui/preflight";
-import { errorMessage, ProgressBox } from "../ui/progress";
+import { errorMessage } from "../ui/progress";
+import { chooseFile, dropFiles, SOURCE_EXTENSIONS, textOf, textOfVaultFile } from "../ui/source";
 
 export const ARTIFACT_VIEW = "artifacts-artifact";
 
-/** The part of the chat that follows this artifact's update job. */
-interface JobArea {
-  el: HTMLElement;
-  request: HTMLElement;
-  progress: ProgressBox;
-  buttons: HTMLElement;
-  send: HTMLButtonElement;
-  /** The job and status the buttons were made for. */
-  shown: string;
-}
+/** Characters kept from a file added to a message. */
+const MAX_FILE_CHARS = 200_000;
 
 type Mode = "page" | "changes" | "compare";
 const MODES: Array<[Mode, string]> = [
@@ -61,7 +69,22 @@ export class ArtifactView extends ItemView {
   private stage!: HTMLElement;
   private chat!: HTMLElement;
   private messages!: HTMLElement;
-  private jobArea: JobArea | null = null;
+  private input: HTMLTextAreaElement | null = null;
+  private chips: HTMLElement | null = null;
+  private sendButton: HTMLButtonElement | null = null;
+  private draft: Draft | null = null;
+  private draftToken = 0;
+  /** The composer's content, kept over re-renders. */
+  private typed = "";
+  private attached: Attachment[] = [];
+  /** True from Send until the job starts. */
+  private sending = false;
+  /** The bubble of the reply now arriving. */
+  private live: HTMLElement | null = null;
+  /** The job and status the messages were drawn for. */
+  private shownJob = "";
+  /** Owns what the rendered messages loaded. */
+  private rendered: Component | null = null;
   private renderToken = 0;
   private dark = false;
   private resetButton: HTMLButtonElement | null = null;
@@ -93,6 +116,9 @@ export class ArtifactView extends ItemView {
     if (state.path && state.path !== this.path) {
       this.path = state.path;
       this.selected = 0;
+      this.draft = null;
+      this.typed = "";
+      this.attached = [];
       this.dropPageState();
     }
     if (state.version) this.selected = state.version;
@@ -231,6 +257,7 @@ export class ArtifactView extends ItemView {
     this.renderToolbar();
     this.renderChat();
     void this.renderStage();
+    void this.loadDraft();
   }
 
   /** Shows a version about to appear in the note; the metadata cache event reloads the view. */
@@ -371,38 +398,30 @@ export class ArtifactView extends ItemView {
     if (!ArtifactView.chatOpen || !this.meta) return;
     chat.empty();
     this.messages = chat.createDiv("artifacts-messages");
-    this.renderMessages();
-    const area = chat.createDiv();
-    const asked = area.createDiv("artifacts-muted");
-    const progress = new ProgressBox(area);
-    const buttons = area.createDiv("artifacts-footer");
 
     const composer = chat.createDiv("artifacts-composer");
-    const input = composer.createEl("textarea", { attr: { placeholder: `Change for v${this.selected}`, rows: "3" } });
+    const input = composer.createEl("textarea", { attr: { rows: "3" } });
+    this.input = input;
+    input.value = this.typed;
+    input.addEventListener("input", () => (this.typed = input.value));
     const row = composer.createDiv("artifacts-composer-row");
+    const clip = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Add a file" } });
+    setIcon(clip, "paperclip");
+    clip.addEventListener("click", (event) => this.addFileMenu(event));
+    this.chips = row.createDiv("artifacts-chips");
     const connections = this.plugin.settings.connections;
     const select = row.createEl("select", { cls: "dropdown" });
     for (const c of connections) select.createEl("option", { value: c.id, text: c.name });
     const preferred = connections.find((c) => c.id === ArtifactView.connectionId) ?? this.plugin.defaultConnection();
     if (preferred) select.value = preferred.id;
     select.addEventListener("change", () => (ArtifactView.connectionId = select.value));
-    row.createDiv("artifacts-spacer");
     const send = row.createEl("button", { cls: "mod-cta", text: "Send" });
+    this.sendButton = send;
 
     const run = async () => {
       const job = this.plugin.jobs.byTarget(this.path);
-      if (job?.record.status === "running") {
-        await this.plugin.jobs.cancel(job.record.id);
-        return;
-      }
-      const request = input.value.trim();
-      if (!request || send.disabled) return;
-      send.disabled = true;
-      try {
-        await this.update(request, select.value, () => (input.value = ""));
-      } finally {
-        send.disabled = false;
-      }
+      if (job?.record.status === "running") this.plugin.jobs.stop(job.record.id);
+      else await this.send(select.value);
     };
     send.addEventListener("click", run);
     input.addEventListener("keydown", (e) => {
@@ -411,38 +430,100 @@ export class ArtifactView extends ItemView {
         void run();
       }
     });
-    this.jobArea = { el: area, request: asked, progress, buttons, send, shown: "" };
-    area.hide();
-    this.showJob();
+    dropFiles(composer, SOURCE_EXTENSIONS, {
+      file: (f) => void this.addFile(f.name, async () => textOf(f.name, await f.arrayBuffer())),
+      reject: (name) => this.plugin.notify(`${name}: not one of ${SOURCE_EXTENSIONS.join(", ")}`),
+    });
+    this.renderChips();
+    this.renderMessages();
+  }
+
+  private renderChips() {
+    const chips = this.chips;
+    if (!chips) return;
+    chips.empty();
+    for (const file of this.attached) {
+      const remove = fileChip(chips, file).createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Remove" } });
+      setIcon(remove, "x");
+      remove.addEventListener("click", () => {
+        this.attached = this.attached.filter((f) => f !== file);
+        this.renderChips();
+      });
+    }
+  }
+
+  private addFileMenu(event: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem((item) =>
+      item.setTitle("File…").setIcon("file").onClick(async () => {
+        const file = await chooseFile();
+        if (file) await this.addFile(file.name, async () => textOf(file.name, await file.arrayBuffer()));
+      }),
+    );
+    menu.addItem((item) =>
+      item.setTitle("From vault…").setIcon("vault").onClick(async () => {
+        const files = this.app.vault.getFiles().filter((f) => SOURCE_EXTENSIONS.includes(f.extension.toLowerCase()));
+        const file = await pick<TFile>(this.app, files, (f) => f.path, "File");
+        if (file) await this.addFile(file.name, () => textOfVaultFile(this.app, file));
+      }),
+    );
+    menu.showAtMouseEvent(event);
+  }
+
+  private async addFile(name: string, read: () => Promise<string>) {
+    const path = this.path;
+    try {
+      const text = (await read()).trim();
+      if (!text) throw new Error("no text found (a scanned PDF has none)");
+      if (path !== this.path) return;
+      this.attached = [...this.attached, clipText(name, text, MAX_FILE_CHARS)];
+      this.renderChips();
+    } catch (error) {
+      this.plugin.notify(`${name}: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Reads the draft again and draws the messages with it. */
+  private async loadDraft() {
+    const meta = this.meta;
+    if (!meta) return;
+    const token = ++this.draftToken;
+    let draft: Draft | null = null;
+    try {
+      draft = await this.plugin.store.readDraft(meta);
+    } catch (error) {
+      this.plugin.notify(`${meta.name}: ${errorMessage(error)}`);
+    }
+    if (token !== this.draftToken || this.meta?.path !== meta.path) return;
+    this.draft = draft;
+    this.renderMessages();
+  }
+
+  private jobKey(job: Job | undefined): string {
+    return job ? `${job.record.id} ${job.record.status}` : "";
   }
 
   private showJob() {
-    const area = this.jobArea;
-    if (!area) return;
-    const { jobs } = this.plugin;
-    const job = jobs.byTarget(this.path);
-    const shown = job ? `${job.record.id} ${job.record.status}` : "";
-    const running = job?.record.status === "running";
-    // a finished reply is drawn once, so reading its output isn't interrupted
-    if (job && (running || shown !== area.shown)) area.progress.follow(job);
-    if (shown === area.shown) return;
-    area.shown = shown;
-    area.el.toggle(!!job);
-    area.send.setText(running ? "Stop" : "Send");
-    area.buttons.empty();
-    if (!job) return;
-    const { id, request } = job.record;
-    area.request.setText(`Updating: ${request}`);
-    area.buttons.toggle(!running);
-    if (running) return;
-    area.buttons.createDiv("artifacts-spacer");
-    area.buttons.createEl("button", { text: "Retry" }).addEventListener("click", () => void jobs.retry(id));
-    area.buttons.createEl("button", { text: "Dismiss" }).addEventListener("click", () => void jobs.dismiss(id));
+    const job = this.plugin.jobs.byTarget(this.path);
+    if (this.jobKey(job) !== this.shownJob) {
+      this.shownJob = this.jobKey(job);
+      void this.loadDraft();
+    } else if (job && this.live) this.showLive(job);
+  }
+
+  /** Redraws the arriving reply, staying at the bottom when already there. */
+  private showLive(job: Job) {
+    if (!this.live || job.record.status !== "running") return;
+    const { scrollTop, scrollHeight, clientHeight } = this.messages;
+    renderLive(this.live, job);
+    if (scrollHeight - scrollTop - clientHeight < 40) this.messages.scrollTop = this.messages.scrollHeight;
   }
 
   private renderMessages() {
     const meta = this.meta;
-    if (!meta || !this.messages) return;
+    if (!meta || !ArtifactView.chatOpen || !this.messages) return;
+    if (this.rendered) this.removeChild(this.rendered);
+    this.rendered = this.addChild(new Component());
     this.messages.empty();
     for (const v of meta.versions) {
       const item = this.messages.createDiv("artifacts-message");
@@ -460,33 +541,136 @@ export class ArtifactView extends ItemView {
         void this.renderStage();
       });
     }
+
+    const job = this.plugin.jobs.byTarget(this.path);
+    this.shownJob = this.jobKey(job);
+    const running = job?.record.status === "running";
+    const failed: TurnAction[] = [
+      { label: "Edit", onClick: () => void this.editLast() },
+      { label: "Retry", onClick: () => void this.retry() },
+    ];
+    const turns = this.draft?.turns ?? [];
+    turns.forEach((turn, i) => {
+      const actions = turn.error && i === turns.length - 1 && !running ? failed : [];
+      renderTurn(this.messages, turn, this.app, meta.path, this.rendered!, actions);
+    });
+    this.live = null;
+    if (job && running) {
+      this.live = this.messages.createDiv("artifacts-message artifacts-bubble");
+      this.showLive(job);
+    } else if (turns[turns.length - 1]?.role === "user" && !this.sending) {
+      renderFailure(this.messages, job ? (job.record.error ?? "Interrupted") : "Not answered", failed);
+    }
     this.messages.scrollTop = this.messages.scrollHeight;
+    this.sendButton?.setText(running ? "Stop" : "Send");
+    if (this.input) this.input.placeholder = this.draft ? "Message about the draft" : `Message about v${this.selected}`;
   }
 
-  private async update(request: string, connectionId: string, sent: () => void) {
+  /** Runs what a send or a retry does, one at a time, showing its errors. */
+  private async whileSending(task: () => Promise<void>) {
+    if (this.sending) return;
+    this.sending = true;
+    try {
+      await task();
+    } catch (error) {
+      this.plugin.notify(`Sending failed: ${errorMessage(error)}`);
+    } finally {
+      this.sending = false;
+      this.renderMessages();
+    }
+  }
+
+  private async send(connectionId: string) {
     const meta = this.meta;
     const base = this.version();
-    if (!meta || !base) return;
-    const ready = await preflight(this.plugin, connectionId);
-    if (!ready) return;
+    const text = this.typed.trim();
+    const files = this.attached;
+    if (!meta || !base || this.sending || (!text && !files.length)) return;
+    this.typed = "";
+    this.attached = [];
+    if (this.input) this.input.value = "";
+    this.renderChips();
+    await this.whileSending(async () => {
+      try {
+        const draft = (await this.plugin.store.readDraft(meta)) ?? { base: base.version, turns: [], steps: 0 };
+        draft.turns.push({ role: "user", text, ...(files.length ? { files } : {}), created: new Date().toISOString() });
+        await this.plugin.store.writeDraft(meta, draft);
+      } catch (error) {
+        // nothing was kept: the message goes back to the box
+        if (this.path === meta.path) {
+          this.typed = text;
+          this.attached = files;
+          this.renderChat();
+        }
+        throw error;
+      }
+      const old = this.plugin.jobs.byTarget(meta.path);
+      if (old) await this.plugin.jobs.dismiss(old.record.id);
+      await this.loadDraft();
+      await this.request(meta, connectionId);
+    });
+  }
+
+  /** Starts the job answering the draft's last message. */
+  private async request(meta: ArtifactMeta, connectionId: string) {
     // the file keeps track of its path if the artifact is renamed meanwhile
     const note = this.app.vault.getFileByPath(meta.path);
-    const html = await this.plugin.store.readVersion(meta, base);
+    const ready = await preflight(this.plugin, connectionId);
+    const current = ready && note && this.plugin.store.getArtifact(note.path);
+    if (!ready || !current) return;
+    const draft = await this.plugin.store.readDraft(current);
+    if (draft?.turns[draft.turns.length - 1]?.role !== "user") return;
     await this.plugin.jobs.start(
       {
-        kind: "update",
-        title: meta.name,
+        kind: "chat",
+        title: current.name,
+        target: current.path,
         connectionId: ready.connection.id,
-        messages: [
-          { role: "system", content: OLD_UPDATE_PROMPT },
-          { role: "user", content: `Current page (v${base.version}):\n\n\`\`\`html\n${html}\n\`\`\`\n\nChange: ${request}` },
-        ],
-        target: note?.path ?? meta.path,
-        base: base.version,
-        request,
+        messages: await chatMessages(this.plugin, current, draft),
       },
       ready,
     );
-    sent();
+  }
+
+  private async retry() {
+    const meta = this.meta;
+    if (!meta) return;
+    const job = this.plugin.jobs.byTarget(meta.path);
+    if (job) {
+      await this.plugin.jobs.retry(job.record.id);
+      return;
+    }
+    await this.whileSending(async () => {
+      const draft = await this.plugin.store.readDraft(meta);
+      if (!draft) return;
+      while (draft.turns[draft.turns.length - 1]?.error) draft.turns.pop();
+      await this.plugin.store.writeDraft(meta, draft);
+      await this.loadDraft();
+      await this.request(meta, ArtifactView.connectionId);
+    });
+  }
+
+  /** Takes the unanswered message back into the box. */
+  private async editLast() {
+    const meta = this.meta;
+    if (!meta) return;
+    try {
+      const draft = await this.plugin.store.readDraft(meta);
+      if (!draft) return;
+      while (draft.turns[draft.turns.length - 1]?.error) draft.turns.pop();
+      if (draft.turns[draft.turns.length - 1]?.role !== "user") return;
+      const turn = draft.turns.pop()!;
+      if (draft.turns.length || draft.steps) await this.plugin.store.writeDraft(meta, draft);
+      else await this.plugin.store.discardDraft(meta);
+      const job = this.plugin.jobs.byTarget(meta.path);
+      if (job) await this.plugin.jobs.dismiss(job.record.id);
+      if (this.path !== meta.path) return;
+      this.typed = turn.text;
+      this.attached = turn.files ?? [];
+      await this.loadDraft();
+      this.renderChat();
+    } catch (error) {
+      this.plugin.notify(`Editing the message failed: ${errorMessage(error)}`);
+    }
   }
 }
