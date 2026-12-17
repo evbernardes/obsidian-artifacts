@@ -13,9 +13,19 @@ export interface ArtifactsSettings {
 export const DEFAULT_GENERATION_PROMPT = `You build single-file web pages that open in a sandboxed frame inside Obsidian.
 - Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single \`\`\`html code block, and nothing else.
 - Inline your own CSS and JavaScript, with no build step. Load a library from a public CDN only when it does real work, such as MathJax for math; web fonts may load by URL. The page must stay readable if they fail to load.
-- localStorage, sessionStorage and the clipboard may be refused: use them inside try/catch and keep working without them.
+- Save what the reader sets (theme, ticks, progress) in localStorage: it is kept for this page. The clipboard may be refused: use it inside try/catch and keep working without it.
 - No analytics, tracking or hidden network calls.
 - Finish the page: real content and working controls, not a mockup or placeholders.`;
+
+/** Earlier defaults: a saved prompt equal to one of them is replaced by the current one. */
+export const OLD_GENERATION_PROMPTS = [
+  `You build single-file web pages that open in a sandboxed frame inside Obsidian.
+- Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single \`\`\`html code block, and nothing else.
+- Inline your own CSS and JavaScript, with no build step. Load a library from a public CDN only when it does real work, such as MathJax for math; web fonts may load by URL. The page must stay readable if they fail to load.
+- localStorage, sessionStorage and the clipboard may be refused: use them inside try/catch and keep working without them.
+- No analytics, tracking or hidden network calls.
+- Finish the page: real content and working controls, not a mockup or placeholders.`,
+];
 
 export const DEFAULT_UPDATE_PROMPT = `You edit a single-file HTML page that opens in a sandboxed frame inside Obsidian.
 - Apply the requested change and keep everything else as it is: content, structure, style and behaviour.

@@ -77,6 +77,7 @@
 .artifacts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--background-modifier-border); }
 .artifacts-toolbar select { max-width: 260px; }
 .artifacts-toolbar .clickable-icon.is-active { color: var(--interactive-accent); }
+.artifacts-toolbar .clickable-icon:disabled { opacity: 0.4; cursor: default; }
 .artifacts-segmented { display: flex; gap: 2px; padding: 2px; background: var(--background-secondary); border-radius: var(--radius-m); }
 .artifacts-segmented button:disabled { opacity: 0.4; cursor: default; }
 .artifacts-body { flex: 1; display: flex; min-height: 0; }

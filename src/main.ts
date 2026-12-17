@@ -3,7 +3,7 @@ import type { ArtifactMeta } from "./core/artifact";
 import type { Connection, Http } from "./core/connection";
 import type { ArtifactTemplate } from "./core/template";
 import { platformHttp } from "./http";
-import { type ArtifactsSettings, DEFAULT_SETTINGS } from "./settings";
+import { type ArtifactsSettings, DEFAULT_SETTINGS, DEFAULT_GENERATION_PROMPT, OLD_GENERATION_PROMPTS } from "./settings";
 import { Store } from "./store";
 import { type FormState, TemplateFormModal } from "./ui/form";
 import { GenerateModal } from "./ui/generate";
@@ -63,6 +63,10 @@ export default class ArtifactsPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    if (OLD_GENERATION_PROMPTS.includes(this.settings.generationPrompt)) {
+      this.settings.generationPrompt = DEFAULT_GENERATION_PROMPT;
+      await this.saveSettings();
+    }
   }
 
   async saveSettings() {

@@ -6,6 +6,7 @@ import { lineDiff } from "../core/diff";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import type ArtifactsPlugin from "../main";
+import { confirm } from "../ui/pickers";
 import { preflight } from "../ui/preflight";
 import { errorMessage, ProgressBox } from "../ui/progress";
 
@@ -51,6 +52,7 @@ export class ArtifactView extends ItemView {
   private progress: ProgressBox | null = null;
   private renderToken = 0;
   private dark = false;
+  private resetButton: HTMLButtonElement | null = null;
   private frames: HTMLIFrameElement[] = [];
   /** What the shown artifact's pages saved, and its pending write to state.json. */
   private pageState: { path: string; items: PageState; save: Debouncer<[], void> } | null = null;
@@ -169,7 +171,28 @@ export class ArtifactView extends ItemView {
       return;
     }
     state.items = items;
+    this.updateReset();
     state.save();
+  }
+
+  /** Greyed while there is no saved state to clear. */
+  private updateReset() {
+    if (this.resetButton) this.resetButton.disabled = !Object.keys(this.pageState?.items ?? {}).length;
+  }
+
+  private async resetState(meta: ArtifactMeta) {
+    if (!(await confirm(this.app, `Reset the saved state of "${meta.name}"?`, "Reset"))) return;
+    const state = this.pageState;
+    if (!state) return;
+    try {
+      state.save.cancel();
+      await this.plugin.store.clearState(meta);
+      state.items = {};
+      this.updateReset();
+      await this.renderStage();
+    } catch (error) {
+      this.plugin.notify(`Resetting ${meta.name} failed: ${errorMessage(error)}`);
+    }
   }
 
   /** Obsidian's status bar floats over the bottom right of the window: keeps the composer above it. */
@@ -243,6 +266,7 @@ export class ArtifactView extends ItemView {
       setIcon(b, name);
       b.toggleClass("is-active", active);
       b.addEventListener("click", onClick);
+      return b;
     };
     icon("message-square", "Chat", () => {
       ArtifactView.chatOpen = !ArtifactView.chatOpen;
@@ -250,6 +274,8 @@ export class ArtifactView extends ItemView {
       this.renderChat();
     }, ArtifactView.chatOpen);
     icon("pencil", "Rename", () => void this.plugin.renameArtifact(meta));
+    this.resetButton = icon("rotate-ccw", "Reset page state", () => void this.resetState(meta));
+    this.updateReset();
     icon("file-text", "Note", () => void this.app.workspace.openLinkText(meta.path, "", "split"));
     if (Platform.isDesktopApp && this.app.vault.adapter instanceof FileSystemAdapter && current) {
       const full = this.app.vault.adapter.getFullPath(`${meta.folder}/${current.file}`);
@@ -278,6 +304,7 @@ export class ArtifactView extends ItemView {
       if (loaded) {
         this.pageState?.save.run();
         this.pageState = this.newPageState(meta.path, loaded);
+        this.updateReset();
       }
       const storage = this.pageState?.items;
       this.frames = [];

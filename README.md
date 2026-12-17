@@ -116,7 +116,7 @@ The view shows:
 
 The chat button opens the history and a box to ask for a change. The change applies to the version selected, and the reply becomes a new version. Other icons open the note and open the page in the browser (desktop).
 
-Pages run sandboxed: they can run scripts, but storage and the clipboard may be refused. The default instructions tell the model so.
+Pages run sandboxed. What a page saves in its browser storage, such as theme or ticked boxes, is kept per artifact in `state.json`, shared by all its versions; the reset button in the toolbar clears it. The clipboard may be refused.
 
 ## Claude links
 
