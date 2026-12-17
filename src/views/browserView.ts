@@ -97,7 +97,7 @@ export class BrowserView extends ItemView {
     if (!templates) {
       action("plus", "New", () => void plugin.createFromTemplate());
       action("download", "Import", () => void plugin.importArtifact());
-      action("message-square", "Update", () => void plugin.updateArtifact());
+      action("message-square", "Chat", () => void plugin.chatArtifact());
       const pending = [...plugin.jobs.jobs.values()].filter((j) => j.record.kind === "generate").reverse();
       this.list<Job | ArtifactMeta>(
         [...pending, ...plugin.store.listArtifacts()],
@@ -160,7 +160,7 @@ export class BrowserView extends ItemView {
     const details = [`v${last.version}`, (last.created || meta.created).slice(0, 10)];
     if (meta.template) details.unshift(meta.template);
     const job = this.plugin.jobs.byTarget(meta.path);
-    if (job) details.push(job.record.status === "running" ? "updating" : "update failed");
+    if (job) details.push(job.record.status === "running" ? "replying" : "reply failed");
     this.item(list, meta.name, details.join(" · "), () => void this.plugin.openArtifact(meta.path), [
       ["pencil", "Rename", () => void this.plugin.renameArtifact(meta)],
       ["trash-2", "Delete", () => void this.plugin.deleteArtifact(meta)],

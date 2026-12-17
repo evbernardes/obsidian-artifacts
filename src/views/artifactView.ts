@@ -1,5 +1,5 @@
 // One artifact: its page in a sandboxed frame, the changes between versions,
-// and a chat that asks a connection for a new version.
+// and a chat that works on a draft of the next version.
 import {
   Component,
   debounce,
@@ -13,8 +13,8 @@ import {
   type ViewStateResult,
   type WorkspaceLeaf,
 } from "obsidian";
-import { type ArtifactMeta, type ArtifactVersion, baseOf } from "../core/artifact";
-import type { Attachment, Draft } from "../core/chat";
+import { type ArtifactMeta, type ArtifactVersion, baseOf, nextVersion } from "../core/artifact";
+import type { Attachment, Draft, Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
@@ -22,7 +22,7 @@ import { clipText } from "../core/template";
 import { chatMessages, type Job } from "../jobs";
 import type ArtifactsPlugin from "../main";
 import { fileChip, renderFailure, renderLive, renderTurn, type TurnAction } from "../ui/chatView";
-import { confirm, pick } from "../ui/pickers";
+import { askText, confirm, pick } from "../ui/pickers";
 import { preflight } from "../ui/preflight";
 import { errorMessage } from "../ui/progress";
 import { chooseFile, dropFiles, SOURCE_EXTENSIONS, textOf, textOfVaultFile } from "../ui/source";
@@ -68,11 +68,18 @@ export class ArtifactView extends ItemView {
   private body!: HTMLElement;
   private stage!: HTMLElement;
   private chat!: HTMLElement;
+  private header: HTMLElement | null = null;
   private messages!: HTMLElement;
   private input: HTMLTextAreaElement | null = null;
   private chips: HTMLElement | null = null;
   private sendButton: HTMLButtonElement | null = null;
   private draft: Draft | null = null;
+  /** The stage shows the draft rather than the selected version. */
+  private viewingDraft = false;
+  /** The steps last loaded, to show a new one; null before the first load. */
+  private draftSteps: number | null = null;
+  /** The committed chats, by version. */
+  private logs = new Map<number, Turn[]>();
   private draftToken = 0;
   /** The composer's content, kept over re-renders. */
   private typed = "";
@@ -117,6 +124,9 @@ export class ArtifactView extends ItemView {
       this.path = state.path;
       this.selected = 0;
       this.draft = null;
+      this.viewingDraft = false;
+      this.draftSteps = null;
+      this.logs = new Map();
       this.typed = "";
       this.attached = [];
       this.dropPageState();
@@ -262,7 +272,9 @@ export class ArtifactView extends ItemView {
 
   /** Shows a version about to appear in the note; the metadata cache event reloads the view. */
   select(path: string, version: number) {
-    if (path === this.path) this.selected = version;
+    if (path !== this.path) return;
+    this.selected = version;
+    this.viewingDraft = false;
   }
 
   private version(): ArtifactVersion | null {
@@ -279,18 +291,22 @@ export class ArtifactView extends ItemView {
     }
 
     const select = bar.createEl("select", { cls: "dropdown" });
+    const draft = this.draft;
+    if (draft) select.createEl("option", { value: "draft", text: `Draft · from v${draft.base} · step ${draft.steps}` });
     for (const v of [...meta.versions].reverse()) {
       select.createEl("option", { value: String(v.version), text: `v${v.version} · ${v.request.slice(0, 40)}` });
     }
-    select.value = String(this.selected);
+    select.value = draft && this.viewingDraft ? "draft" : String(this.selected);
     select.addEventListener("change", () => {
-      this.selected = Number(select.value);
+      this.viewingDraft = select.value === "draft";
+      if (!this.viewingDraft) this.selected = Number(select.value);
+      this.renderToolbar();
       this.renderChat();
       void this.renderStage();
     });
 
     const current = this.version();
-    const hasBase = current ? baseOf(meta.versions, current) !== null : false;
+    const hasBase = (draft && this.viewingDraft) || (current ? baseOf(meta.versions, current) !== null : false);
     const modes = bar.createDiv("artifacts-segmented");
     for (const [mode, label] of MODES) {
       const button = modes.createEl("button", { text: label });
@@ -335,15 +351,17 @@ export class ArtifactView extends ItemView {
   private async renderStage() {
     const token = ++this.renderToken;
     const meta = this.meta;
-    const current = this.version();
+    const draft = this.viewingDraft ? this.draft : null;
+    // for the draft, the version it started from
+    const current = draft ? (meta?.versions.find((v) => v.version === draft.base) ?? null) : this.version();
     if (!meta || !current) {
       this.stage.empty();
       return;
     }
-    const base = baseOf(meta.versions, current);
+    const base = draft ? current : baseOf(meta.versions, current);
     const mode = base ? ArtifactView.mode : "page";
     try {
-      const html = await this.plugin.store.readVersion(meta, current);
+      const html = draft ? await this.plugin.store.draftPage(meta, draft) : await this.plugin.store.readVersion(meta, current);
       const before = base && mode !== "page" ? await this.plugin.store.readVersion(meta, base) : "";
       const loaded = this.pageState?.path === meta.path ? null : await this.loadPageState(meta);
       if (token !== this.renderToken) return;
@@ -356,16 +374,17 @@ export class ArtifactView extends ItemView {
       this.frames = [];
       this.stage.empty();
       this.stage.dataset.mode = mode;
+      const [from, to] = [`v${base?.version}`, draft ? "Draft" : `v${current.version}`];
       if (mode === "page") {
         this.frames.push(frame(this.stage, html, storage));
       } else if (mode === "compare") {
-        for (const [label, text] of [[`v${base!.version}`, before], [`v${current.version}`, html]]) {
+        for (const [label, text] of [[from, before], [to, html]]) {
           const pane = this.stage.createDiv("artifacts-compare-pane");
           pane.createDiv({ cls: "artifacts-compare-label", text: label });
           this.frames.push(frame(pane, text, storage));
         }
       } else {
-        this.renderDiff(before, html, base!, current);
+        this.renderDiff(before, html, from, to);
       }
     } catch (error) {
       if (token !== this.renderToken) return;
@@ -374,12 +393,12 @@ export class ArtifactView extends ItemView {
     }
   }
 
-  private renderDiff(before: string, after: string, base: ArtifactVersion, current: ArtifactVersion) {
+  private renderDiff(before: string, after: string, from: string, to: string) {
     const diff = lineDiff(before, after);
     const wrap = this.stage.createDiv("artifacts-diff");
     wrap.createDiv({
       cls: "artifacts-diff-summary",
-      text: `v${base.version} → v${current.version} · +${diff.added} −${diff.removed} lines`,
+      text: `${from} → ${to} · +${diff.added} −${diff.removed} lines`,
     });
     if (!diff.lines.length) {
       wrap.createDiv({ cls: "artifacts-muted", text: "No changes" });
@@ -397,6 +416,7 @@ export class ArtifactView extends ItemView {
     chat.toggle(ArtifactView.chatOpen && !!this.meta);
     if (!ArtifactView.chatOpen || !this.meta) return;
     chat.empty();
+    this.header = chat.createDiv("artifacts-chat-head");
     this.messages = chat.createDiv("artifacts-messages");
 
     const composer = chat.createDiv("artifacts-composer");
@@ -483,19 +503,32 @@ export class ArtifactView extends ItemView {
     }
   }
 
-  /** Reads the draft again and draws the messages with it. */
+  /** Reads the draft and the logs again, and draws what changed. */
   private async loadDraft() {
     const meta = this.meta;
     if (!meta) return;
     const token = ++this.draftToken;
     let draft: Draft | null = null;
+    let logs = new Map<number, Turn[]>();
     try {
       draft = await this.plugin.store.readDraft(meta);
+      logs = await this.plugin.store.chatLogs(meta);
     } catch (error) {
       this.plugin.notify(`${meta.name}: ${errorMessage(error)}`);
     }
     if (token !== this.draftToken || this.meta?.path !== meta.path) return;
+    const key = (d: Draft | null) => (d ? `${d.base} ${d.steps}` : "");
+    const changed = key(draft) !== key(this.draft);
+    // a new step is shown as it arrives
+    if (this.draftSteps !== null && (draft?.steps ?? 0) > this.draftSteps) this.viewingDraft = true;
+    if (!draft) this.viewingDraft = false;
+    this.draftSteps = draft?.steps ?? 0;
     this.draft = draft;
+    this.logs = logs;
+    if (changed) {
+      this.renderToolbar();
+      void this.renderStage();
+    }
     this.renderMessages();
   }
 
@@ -525,16 +558,27 @@ export class ArtifactView extends ItemView {
     if (this.rendered) this.removeChild(this.rendered);
     this.rendered = this.addChild(new Component());
     this.messages.empty();
+    const component = this.rendered;
     for (const v of meta.versions) {
       const item = this.messages.createDiv("artifacts-message");
-      item.toggleClass("is-selected", v.version === this.selected);
+      item.toggleClass("is-selected", !this.viewingDraft && v.version === this.selected);
       item.createDiv({ cls: "artifacts-message-text", text: v.request || "—" });
       const details = [`v${v.version}`];
       if (v.base !== undefined) details.push(`from v${v.base}`);
       if (v.model) details.push(v.model);
       if (v.seconds !== undefined) details.push(`${v.seconds} s`);
       item.createDiv({ cls: "artifacts-message-meta", text: details.join(" · ") });
+      const log = this.logs.get(v.version);
+      if (log) {
+        const details = item.createEl("details");
+        details.createEl("summary", { text: `Chat · ${log.length} ${log.length === 1 ? "message" : "messages"}` });
+        // reading the chat doesn't select the version
+        details.addEventListener("click", (event) => event.stopPropagation());
+        const turns = details.createDiv("artifacts-log");
+        for (const turn of log) renderTurn(turns, turn, this.app, meta.path, component);
+      }
       item.addEventListener("click", () => {
+        this.viewingDraft = false;
         this.selected = v.version;
         this.renderToolbar();
         this.renderChat();
@@ -551,8 +595,9 @@ export class ArtifactView extends ItemView {
     ];
     const turns = this.draft?.turns ?? [];
     turns.forEach((turn, i) => {
-      const actions = turn.error && i === turns.length - 1 && !running ? failed : [];
-      renderTurn(this.messages, turn, this.app, meta.path, this.rendered!, actions);
+      let actions: TurnAction[] = turn.error && i === turns.length - 1 && !running ? failed : [];
+      if (turn.step && !running && !this.sending) actions = [{ label: "Back to here", icon: "undo-2", onClick: () => void this.backTo(i) }];
+      renderTurn(this.messages, turn, this.app, meta.path, component, actions);
     });
     this.live = null;
     if (job && running) {
@@ -562,8 +607,91 @@ export class ArtifactView extends ItemView {
       renderFailure(this.messages, job ? (job.record.error ?? "Interrupted") : "Not answered", failed);
     }
     this.messages.scrollTop = this.messages.scrollHeight;
+    this.renderHeader(running);
     this.sendButton?.setText(running ? "Stop" : "Send");
     if (this.input) this.input.placeholder = this.draft ? "Message about the draft" : `Message about v${this.selected}`;
+  }
+
+  /** The draft's name and what can be done with it and with the kept chats. */
+  private renderHeader(running: boolean) {
+    const head = this.header;
+    if (!head) return;
+    head.empty();
+    const draft = this.draft;
+    head.createSpan({ cls: draft ? "" : "artifacts-muted", text: draft ? `Draft from v${draft.base}` : "No draft" });
+    head.createDiv("artifacts-spacer");
+    const commit = head.createEl("button", { cls: "mod-cta", text: "Commit" });
+    commit.disabled = !draft?.steps || running || this.sending;
+    commit.addEventListener("click", () => void this.commit());
+    const discard = head.createEl("button", { text: "Discard" });
+    discard.disabled = !draft;
+    discard.addEventListener("click", () => void this.discard());
+    const clear = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Clear chat logs" } });
+    setIcon(clear, "eraser");
+    clear.disabled = !this.logs.size;
+    clear.addEventListener("click", () => void this.clearLogs());
+  }
+
+  private async commit() {
+    const meta = this.meta;
+    const draft = this.draft;
+    if (!meta || !draft) return;
+    const first = draft.turns.find((t) => t.role === "user")?.text ?? "";
+    const comment = await askText(this.app, `Commit as v${nextVersion(meta.versions)}`, first.slice(0, 80), "Commit");
+    if (comment === null) return;
+    try {
+      const { version } = await this.plugin.store.commitDraft(meta, comment);
+      const job = this.plugin.jobs.byTarget(meta.path);
+      if (job) await this.plugin.jobs.dismiss(job.record.id);
+      this.plugin.versionAdded(meta.path, version);
+      // else the metadata cache event reloads the view
+      if (this.plugin.store.getArtifact(this.path)?.versions.some((v) => v.version === version)) this.refresh();
+    } catch (error) {
+      this.plugin.notify(`Committing ${meta.name} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  private async discard() {
+    const meta = this.meta;
+    const count = this.draft?.turns.length;
+    if (!meta || count === undefined) return;
+    if (!(await confirm(this.app, `Discard the draft and its ${count} ${count === 1 ? "message" : "messages"}?`, "Discard"))) return;
+    try {
+      const job = this.plugin.jobs.byTarget(meta.path);
+      if (job) await this.plugin.jobs.cancel(job.record.id);
+      await this.plugin.store.discardDraft(meta);
+      await this.loadDraft();
+    } catch (error) {
+      this.plugin.notify(`Discarding the draft of ${meta.name} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  private async clearLogs() {
+    const meta = this.meta;
+    if (!meta || !(await confirm(this.app, "Delete the chat logs of all versions?", "Delete"))) return;
+    try {
+      await this.plugin.store.clearChatLogs(meta);
+      await this.loadDraft();
+    } catch (error) {
+      this.plugin.notify(`Clearing the chat logs of ${meta.name} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  private async backTo(turnIndex: number) {
+    const meta = this.meta;
+    const later = (this.draft?.turns.length ?? 0) - 1 - turnIndex;
+    if (!meta) return;
+    if (later > 0 && !(await confirm(this.app, `Drop the ${later} later ${later === 1 ? "message" : "messages"}?`, "Drop"))) return;
+    try {
+      const draft = await this.plugin.store.readDraft(meta);
+      if (!draft) return;
+      const job = this.plugin.jobs.byTarget(meta.path);
+      if (job) await this.plugin.jobs.dismiss(job.record.id);
+      await this.plugin.store.backTo(meta, draft, turnIndex);
+      await this.loadDraft();
+    } catch (error) {
+      this.plugin.notify(`Going back in ${meta.name} failed: ${errorMessage(error)}`);
+    }
   }
 
   /** Runs what a send or a retry does, one at a time, showing its errors. */

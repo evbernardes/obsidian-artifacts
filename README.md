@@ -22,7 +22,7 @@ The ribbon icon opens the Artifacts pane. A toggle at the top switches between *
 | --- | --- |
 | New | Pick a template, fill its form, generate |
 | Import | Paste HTML, pick or drop a file, or fetch a URL |
-| Update | Open the chat of the artifact viewed last |
+| Chat | Open the chat of the artifact viewed last |
 
 Click an artifact to open it. Its pencil button, also in the artifact's toolbar, renames its note and folder. Its trash button deletes it with all its versions, after asking.
 
@@ -104,7 +104,7 @@ The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copi
 
 ## Artifacts
 
-Each artifact is a folder in `Artifacts/` with its versions `v1.html`, `v2.html`… and a note. The note's frontmatter lists every version: what was asked, the version it was made from, connection, model and time. The form values and the prompt are saved there too.
+Each artifact is a folder in `Artifacts/` with its versions `v1.html`, `v2.html`… and a note. The folder also keeps `state.json`, what the page saved, `draft.json` and `draft/` while a chat draft is open, and `chat/`, the chats of committed versions. The note's frontmatter lists every version: what was asked, the version it was made from, connection, model and time. The form values and the prompt are saved there too.
 
 The view shows:
 
@@ -114,7 +114,9 @@ The view shows:
 | Changes | Lines changed since the version it was made from |
 | Before / after | Both versions side by side |
 
-The chat button opens the history and a box to ask for a change. The change applies to the version selected, and the reply becomes a new version. Other icons open the note and open the page in the browser (desktop).
+The chat button opens a conversation about the artifact. Questions get answers without touching the page; a requested change edits a draft, shown at the top of the version list with its changes. Each change is a step, and **Back to here** returns to one. **Commit** saves the draft as a new version with a comment and keeps its chat beside it; **Discard** drops it, and the eraser clears the kept chats. Files dropped on the message box, or added with the clip, go with the message as text.
+
+Other icons open the note and open the page in the browser (desktop).
 
 New artifacts and changes run in the background: closing the window or the tab doesn't stop them. A running one shows in the list, where Cancel stops it; one cut off by a restart shows as interrupted, with Retry to send it again.
 

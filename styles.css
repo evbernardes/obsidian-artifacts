@@ -97,13 +97,17 @@
 
 /* Chat */
 .artifacts-chat { width: 320px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--background-modifier-border); padding: 8px; min-height: 0; }
+.artifacts-chat-head { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: var(--font-ui-small); }
+.artifacts-chat-head button:disabled, .artifacts-footer button.clickable-icon:disabled { opacity: 0.4; cursor: default; }
+.artifacts-log { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.artifacts-log .artifacts-message { background: var(--background-primary); }
 .artifacts-messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .artifacts-message { padding: 6px 8px; border-radius: var(--radius-m); background: var(--background-secondary); cursor: pointer; font-size: var(--font-ui-small); }
 .artifacts-message.is-selected { outline: 1px solid var(--interactive-accent); }
 .artifacts-message-text { white-space: pre-wrap; }
 .artifacts-message-meta { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-top: 2px; }
 .artifacts-bubble { align-self: flex-start; max-width: 100%; cursor: auto; user-select: text; overflow-wrap: anywhere; }
-.artifacts-bubble.is-user { align-self: flex-end; background: var(--background-modifier-hover); max-width: 85%; }
+.artifacts-messages .artifacts-bubble.is-user { align-self: flex-end; background: var(--background-modifier-hover); max-width: 85%; }
 .artifacts-bubble-prose > :first-child { margin-top: 0; }
 .artifacts-bubble-prose > :last-child { margin-bottom: 0; }
 .artifacts-bubble .artifacts-footer { padding-top: 6px; }

@@ -26,7 +26,7 @@ export default class ArtifactsPlugin extends Plugin {
   readonly jobWindows = new Set<string>();
   /** What was typed in each template's form, kept for this session. */
   private forms = new Map<string, FormState>();
-  /** The artifact view focused last, for Update from the side pane. */
+  /** The artifact view focused last, for Chat from the side pane. */
   private lastArtifact = "";
 
   async onload() {
@@ -44,7 +44,7 @@ export default class ArtifactsPlugin extends Plugin {
     this.addCommand({ id: "new", name: "New artifact from template", callback: () => void this.createFromTemplate() });
     this.addCommand({ id: "import", name: "Import artifact", callback: () => void this.importArtifact() });
     this.addCommand({ id: "edit-templates", name: "Edit templates", callback: () => void this.showTemplates() });
-    this.addCommand({ id: "update", name: "Update artifact by chat", callback: () => void this.updateArtifact() });
+    this.addCommand({ id: "update", name: "Chat about artifact", callback: () => void this.chatArtifact() });
     this.addCommand({
       id: "open-current",
       name: "Open this note's artifact",
@@ -293,13 +293,13 @@ export default class ArtifactsPlugin extends Plugin {
   }
 
   /** Opens the chat of the artifact viewed last, or of one picked from the list. */
-  async updateArtifact() {
+  async chatArtifact() {
     const open = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).map((l) => (l.view as ArtifactView).getState().path);
     if (open.includes(this.lastArtifact)) {
       await this.openArtifact(this.lastArtifact, true);
       return;
     }
-    const meta = await pick<ArtifactMeta>(this.app, this.store.listArtifacts(), (a) => a.name, "Artifact to update");
+    const meta = await pick<ArtifactMeta>(this.app, this.store.listArtifacts(), (a) => a.name, "Artifact to chat about");
     if (meta) await this.openArtifact(meta.path, true);
   }
 }
