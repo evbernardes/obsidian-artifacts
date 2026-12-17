@@ -336,6 +336,11 @@ export class ArtifactView extends ItemView {
       this.renderChat();
     }, ArtifactView.chatOpen);
     icon("pencil", "Rename", () => void this.plugin.renameArtifact(meta));
+    if (Platform.isDesktopApp) {
+      icon("share-2", "Shared on the network", () => {
+        this.plugin.store.setShared(meta, !meta.shared).catch((error) => this.plugin.notify(`Sharing ${meta.name} failed: ${errorMessage(error)}`));
+      }, meta.shared);
+    }
     this.resetButton = icon("rotate-ccw", "Reset page state", () => void this.resetState(meta));
     this.updateReset();
     icon("file-text", "Note", () => void this.app.workspace.openLinkText(meta.path, "", "split"));

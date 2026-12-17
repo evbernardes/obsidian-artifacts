@@ -1,6 +1,7 @@
 import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
 import { chat, checkConnection, type Connection, listModelInfo, type ModelInfo, REASONING_EFFORTS } from "../core/connection";
 import type ArtifactsPlugin from "../main";
+import type { Sharing } from "../share";
 import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, newConnection } from "../settings";
 import { ModelInfoModal } from "./modelInfo";
 import { errorMessage } from "./progress";
@@ -62,9 +63,37 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     );
     for (const conn of settings.connections) this.connection(containerEl, conn);
 
+    if (plugin.sharing) this.sharing(containerEl, plugin.sharing);
+
     new Setting(containerEl).setName("Instructions").setHeading();
     this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
     this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
+  }
+
+  private sharing(el: HTMLElement, sharing: Sharing) {
+    // drawn again after each change: a failed start turns the server off
+    const apply = (change: Promise<void>) => void change.then(() => this.display());
+    new Setting(el).setName("Sharing").setHeading();
+    new Setting(el).setName("Server").addToggle((t) =>
+      t.setValue(sharing.settings.enabled).onChange((v) => apply(sharing.setEnabled(v))),
+    );
+    new Setting(el).setName("Port").addText((t) => {
+      t.inputEl.type = "number";
+      t.setValue(String(sharing.settings.port));
+      // on leaving the field, so a half-typed port doesn't restart the server
+      t.inputEl.addEventListener("change", () => {
+        const port = Math.floor(Number(t.getValue()));
+        if (port >= 1 && port <= 65535) apply(sharing.setPort(port));
+        else t.setValue(String(sharing.settings.port));
+      });
+    });
+    const link = new Setting(el).setName("Link");
+    const links = sharing.running ? sharing.links() : [];
+    if (!links.length) link.descEl.createSpan({ cls: "artifacts-muted", text: "Off" });
+    for (const url of links) link.descEl.createDiv({ text: url });
+    link
+      .addButton((b) => b.setButtonText("Copy").setDisabled(!links.length).onClick(() => void sharing.copy(sharing.link())))
+      .addButton((b) => b.setButtonText("New link").setDisabled(!links.length).onClick(() => apply(sharing.newLink())));
   }
 
   private prompt(el: HTMLElement, name: string, key: "generationPrompt" | "chatPrompt", fallback: string) {

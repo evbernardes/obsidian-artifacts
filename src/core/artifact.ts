@@ -23,6 +23,8 @@ export interface ArtifactMeta {
   source: string;
   created: string;
   versions: ArtifactVersion[];
+  /** Listed by the local network server. */
+  shared: boolean;
 }
 
 export interface NewArtifact {

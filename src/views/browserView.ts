@@ -161,6 +161,7 @@ export class BrowserView extends ItemView {
     if (meta.template) details.unshift(meta.template);
     const job = this.plugin.jobs.byTarget(meta.path);
     if (job) details.push(job.record.status === "running" ? "replying" : "reply failed");
+    if (meta.shared) details.push("shared");
     this.item(list, meta.name, details.join(" · "), () => void this.plugin.openArtifact(meta.path), [
       ["pencil", "Rename", () => void this.plugin.renameArtifact(meta)],
       ["trash-2", "Delete", () => void this.plugin.deleteArtifact(meta)],

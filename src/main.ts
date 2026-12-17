@@ -1,4 +1,4 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { Notice, Platform, Plugin, TFile } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import type { Connection, Http } from "./core/connection";
 import { migrateSettings } from "./core/migrate";
@@ -6,6 +6,7 @@ import type { ArtifactTemplate } from "./core/template";
 import { platformHttp } from "./http";
 import { JobManager } from "./jobs";
 import { type ArtifactsSettings, DEFAULT_SETTINGS, DEFAULT_GENERATION_PROMPT, OLD_GENERATION_PROMPTS } from "./settings";
+import { Sharing } from "./share";
 import { Store } from "./store";
 import { type FormState, TemplateFormModal } from "./ui/form";
 import { ImportModal } from "./ui/import";
@@ -22,6 +23,8 @@ export default class ArtifactsPlugin extends Plugin {
   declare settings: ArtifactsSettings;
   store!: Store;
   jobs!: JobManager;
+  /** Missing on mobile. */
+  sharing?: Sharing;
   /** Names of the job windows now open. */
   readonly jobWindows = new Set<string>();
   /** What was typed in each template's form, kept for this session. */
@@ -33,6 +36,7 @@ export default class ArtifactsPlugin extends Plugin {
     await this.loadSettings();
     this.store = new Store(this.app, () => this.settings);
     this.jobs = new JobManager(this);
+    if (Platform.isDesktopApp) this.sharing = new Sharing(this);
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.jobs.renamed(oldPath, file.path)));
 
     this.registerView(BROWSER_VIEW, (leaf) => new BrowserView(leaf, this));
@@ -66,11 +70,13 @@ export default class ArtifactsPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.store.ensureTemplates().catch((error) => this.notify(`Could not add the default template: ${errorMessage(error)}`));
       this.jobs.load().catch((error) => this.notify(`Could not read the unfinished jobs: ${errorMessage(error)}`));
+      if (this.sharing?.settings.enabled) void this.sharing.start();
     });
   }
 
   onunload() {
     this.jobs?.abortAll();
+    void this.sharing?.stop();
   }
 
   async loadSettings() {

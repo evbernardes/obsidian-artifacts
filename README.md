@@ -116,11 +116,17 @@ The view shows:
 
 The chat button opens a conversation about the artifact. Questions get answers without touching the page; a requested change edits a draft, shown at the top of the version list with its changes. Each change is a step, and **Back to here** returns to one. **Commit** saves the draft as a new version with a comment and keeps its chat beside it; **Discard** drops it, and the eraser clears the kept chats. Files dropped on the message box, or added with the clip, go with the message as text.
 
-Other icons open the note and open the page in the browser (desktop).
+Other icons share the artifact on the network (desktop; see: [Sharing](#sharing)), open the note and open the page in the browser (desktop).
 
 New artifacts and changes run in the background: closing the window or the tab doesn't stop them. A running one shows in the list, where Cancel stops it; one cut off by a restart shows as interrupted, with Retry to send it again.
 
 Pages run sandboxed. What a page saves in its browser storage, such as theme or ticked boxes, is kept per artifact in `state.json`, shared by all its versions; the reset button in the toolbar clears it. The clipboard may be refused.
+
+## Sharing
+
+On desktop, Settings → Sharing starts a small web server. Artifacts marked with the share button in their toolbar are listed at the link shown there, view only, with a download button, for any device on the same network while Obsidian runs.
+
+Anyone on the network who has the link can open it, and the connection is not encrypted: use it on networks you trust. **New link** makes the old link stop working.
 
 ## Claude links
 

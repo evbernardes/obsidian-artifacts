@@ -135,6 +135,7 @@ export class Store {
       source: String(fm.source ?? ""),
       created: String(fm.created ?? ""),
       versions: readVersions(fm.versions),
+      shared: fm.shared === true,
     };
   }
 
@@ -150,6 +151,15 @@ export class Store {
   getArtifact(path: string): ArtifactMeta | null {
     const file = this.app.vault.getFileByPath(path);
     return file ? this.metaFrom(file) : null;
+  }
+
+  async setShared(meta: ArtifactMeta, on: boolean): Promise<void> {
+    const note = this.app.vault.getFileByPath(meta.path);
+    if (!note) throw new Error(`${meta.path} is missing`);
+    await this.app.fileManager.processFrontMatter(note, (fm) => {
+      if (on) fm.shared = true;
+      else delete fm.shared;
+    });
   }
 
   async readVersion(meta: ArtifactMeta, version: ArtifactVersion): Promise<string> {
