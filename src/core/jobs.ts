@@ -2,7 +2,7 @@
 import type { NewArtifact } from "./artifact";
 import type { ChatMessage } from "./connection";
 
-export type JobKind = "generate" | "update";
+export type JobKind = "generate" | "update" | "chat";
 export type JobStatus = "running" | "failed" | "interrupted";
 
 export interface JobRecord {
@@ -18,7 +18,7 @@ export interface JobRecord {
   messages: ChatMessage[];
   /** generate: everything createArtifact needs but the reply. */
   create?: Omit<NewArtifact, "html" | "connection" | "model" | "seconds">;
-  /** update: the artifact note's path and the version changed. */
+  /** update and chat: the artifact note's path; update: the version changed. */
   target?: string;
   base?: number;
   request?: string;

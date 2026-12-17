@@ -1,6 +1,9 @@
 // Requests that run in the background, each with a record on disk so a restart doesn't lose it.
 import { type EventRef, Events, normalizePath } from "obsidian";
-import { AbortedError } from "./core/connection";
+import type { ArtifactMeta } from "./core/artifact";
+import { buildChatMessages, type Draft, type Turn } from "./core/chat";
+import { AbortedError, chat, type ChatMessage } from "./core/connection";
+import { applyEdits, parseReply } from "./core/edits";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
 import type ArtifactsPlugin from "./main";
 import { preflight, type Ready } from "./ui/preflight";
@@ -13,16 +16,104 @@ export interface Job {
   content: string;
   reasoning: string;
   startedAt: number;
+  /** What the run is doing besides receiving its reply. */
+  note?: string;
 }
 
+type Progress = (content: string, reasoning: string) => void;
+
 interface JobHandler {
-  /** Saves what the reply brought. */
-  finish(plugin: ArtifactsPlugin, job: Job, ready: Ready, reply: HtmlReply): Promise<void>;
+  /** Sends the request and saves what it brought; `check` throws once the job is no longer wanted. */
+  run(plugin: ArtifactsPlugin, job: Job, ready: Ready, signal: AbortSignal, onProgress: Progress, check: () => void): Promise<void>;
+  /** Before a retry: brings the record's request up to date. */
+  prepare?(plugin: ArtifactsPlugin, record: JobRecord): Promise<void>;
+  /** Saves why the run ended, besides the record. */
+  fail?(plugin: ArtifactsPlugin, job: Job, ready: Ready, error: string): Promise<void>;
 }
+
+/** A run whose reply is a whole page. */
+function pageRun(finish: (plugin: ArtifactsPlugin, job: Job, ready: Ready, reply: HtmlReply) => Promise<void>): JobHandler["run"] {
+  return async (plugin, job, ready, signal, onProgress, check) => {
+    const reply = await requestHtml(plugin, ready, job.record.messages, signal, onProgress);
+    check();
+    await finish(plugin, job, ready, reply);
+  };
+}
+
+/** The draft's conversation as the next request sends it. */
+export async function chatMessages(plugin: ArtifactsPlugin, meta: ArtifactMeta, draft: Draft): Promise<ChatMessage[]> {
+  const label = draft.steps ? `draft step ${draft.steps}` : `v${draft.base}`;
+  return buildChatMessages(plugin.settings.chatPrompt, draft.turns, await plugin.store.draftPage(meta, draft), label);
+}
+
+/** The artifact a chat job works on and its draft, as they are now. */
+async function chatTarget(plugin: ArtifactsPlugin, record: JobRecord): Promise<{ meta: ArtifactMeta; draft: Draft }> {
+  const meta = plugin.store.getArtifact(record.target!);
+  if (!meta) throw new Error("the artifact was deleted");
+  const draft = await plugin.store.readDraft(meta);
+  if (!draft) throw new Error("the draft was discarded");
+  return { meta, draft };
+}
+
+/** One message of the chat: the reply's edits, or its whole page, become the draft's next step. */
+const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProgress, check) => {
+  const { record } = job;
+  let seconds = 0;
+  const ask = async (messages: ChatMessage[]) => {
+    const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
+    onProgress(result.content, result.reasoning);
+    seconds += result.seconds;
+    const reply = parseReply(result.content);
+    if (result.finishReason === "length" && !reply.page) throw new Error("The reply stopped at the token limit");
+    return { ...reply, content: result.content };
+  };
+
+  job.note = undefined;
+  const reply = await ask(record.messages);
+  let { page } = reply;
+  let edits: number | undefined;
+  if (reply.edits.length) {
+    const { meta, draft } = await chatTarget(plugin, record);
+    const applied = applyEdits(await plugin.store.draftPage(meta, draft), reply.edits);
+    if ("page" in applied) {
+      page = applied.page;
+      edits = reply.edits.length;
+    } else {
+      check();
+      job.note = "Edits didn't match, asking for the whole page…";
+      const failed = applied.failures.map((f) => `#${f.index + 1} (${f.reason})`).join(", ");
+      const retry = await ask([
+        ...record.messages,
+        { role: "assistant", content: reply.content },
+        { role: "user", content: `These edit blocks didn't apply: ${failed}. Reply with the whole updated page in one \`\`\`html code block.` },
+      ]);
+      if (!retry.page) throw new Error("No page in the reply");
+      page = retry.page;
+    }
+  }
+  check();
+
+  const { meta, draft } = await chatTarget(plugin, record);
+  const turn: Turn = {
+    role: "assistant",
+    text: reply.prose,
+    connection: ready.connection.name,
+    model: ready.connection.model,
+    seconds: Math.round(seconds),
+    created: new Date().toISOString(),
+  };
+  if (page !== null) {
+    turn.step = await plugin.store.addStep(meta, draft, page);
+    if (edits) turn.edits = edits;
+    else turn.wholePage = true;
+  }
+  draft.turns.push(turn);
+  await plugin.store.writeDraft(meta, draft);
+};
 
 const HANDLERS: Record<JobKind, JobHandler> = {
   generate: {
-    async finish(plugin, { record }, ready, reply) {
+    run: pageRun(async (plugin, { record }, ready, reply) => {
       const note = await plugin.store.createArtifact({
         ...record.create!,
         html: reply.html,
@@ -31,10 +122,10 @@ const HANDLERS: Record<JobKind, JobHandler> = {
         seconds: reply.result.seconds,
       });
       plugin.jobReady(record.title, note.path);
-    },
+    }),
   },
   update: {
-    async finish(plugin, { record }, ready, reply) {
+    run: pageRun(async (plugin, { record }, ready, reply) => {
       const meta = plugin.store.getArtifact(record.target!);
       if (!meta) throw new Error("the artifact was deleted");
       const version = await plugin.store.addVersion(meta, reply.html, {
@@ -45,6 +136,24 @@ const HANDLERS: Record<JobKind, JobHandler> = {
         seconds: reply.result.seconds,
       });
       plugin.versionAdded(meta.path, version.version);
+    }),
+  },
+  chat: {
+    run: runChatTurn,
+    async prepare(plugin, record) {
+      const { meta, draft } = await chatTarget(plugin, record);
+      while (draft.turns[draft.turns.length - 1]?.error) draft.turns.pop();
+      if (draft.turns[draft.turns.length - 1]?.role !== "user") throw new Error("there is no message to send again");
+      await plugin.store.writeDraft(meta, draft);
+      record.messages = await chatMessages(plugin, meta, draft);
+    },
+    async fail(plugin, { record }, ready, error) {
+      const meta = plugin.store.getArtifact(record.target!);
+      const draft = meta && (await plugin.store.readDraft(meta));
+      if (!meta || draft?.turns[draft.turns.length - 1]?.role !== "user") return;
+      const { name, model } = ready.connection;
+      draft.turns.push({ role: "assistant", text: "", error, connection: name, model, created: new Date().toISOString() });
+      await plugin.store.writeDraft(meta, draft);
     },
   },
 };
@@ -119,6 +228,13 @@ export class JobManager extends Events {
     // dismissed or retried while the connection was checked
     if (!ready || this.jobs.get(id) !== job || job.controller) return;
     const { record } = job;
+    try {
+      await HANDLERS[record.kind].prepare?.(this.plugin, record);
+    } catch (error) {
+      this.plugin.notify(`Retrying ${record.title} failed: ${errorMessage(error)}`);
+      return;
+    }
+    if (this.jobs.get(id) !== job || job.controller) return;
     record.status = "running";
     record.connectionId = ready.connection.id;
     record.started = new Date().toISOString();
@@ -127,6 +243,11 @@ export class JobManager extends Events {
     Object.assign(job, { controller: new AbortController(), content: "", reasoning: "", startedAt: Date.now() });
     this.trigger("change", job);
     void this.run(job, ready);
+  }
+
+  /** Ends the request but keeps the job, as failed. */
+  stop(id: string) {
+    this.jobs.get(id)?.controller?.abort();
   }
 
   async dismiss(id: string): Promise<void> {
@@ -162,26 +283,35 @@ export class JobManager extends Events {
     const { record } = job;
     const controller = job.controller!;
     // false once cancelled or unloaded: what comes back then is dropped
-    const wanted = () => !this.unloaded && !controller.signal.aborted && this.jobs.get(record.id) === job;
+    const kept = () => !this.unloaded && this.jobs.get(record.id) === job;
+    const check = () => {
+      if (!kept() || controller.signal.aborted) throw new AbortedError();
+    };
     await this.save(record);
-    if (!wanted()) return;
+    if (!kept()) return;
     try {
+      check();
       let shown = 0;
-      const reply = await requestHtml(this.plugin, ready, record.messages, controller.signal, (content, reasoning) => {
+      await HANDLERS[record.kind].run(this.plugin, job, ready, controller.signal, (content, reasoning) => {
         job.content = content;
         job.reasoning = reasoning;
         if (Date.now() - shown < 1000) return;
         shown = Date.now();
         this.trigger("change", job);
-      });
-      if (!wanted()) return;
-      await HANDLERS[record.kind].finish(this.plugin, job, ready, reply);
+      }, check);
       await this.dismiss(record.id);
     } catch (error) {
-      if (this.unloaded || this.jobs.get(record.id) !== job) return;
+      if (!kept()) return;
+      const message = error instanceof AbortedError ? "Stopped" : errorMessage(error);
+      try {
+        await HANDLERS[record.kind].fail?.(this.plugin, job, ready, message);
+      } catch (failure) {
+        this.plugin.notify(`${record.title}: saving the error failed: ${errorMessage(failure)}`);
+      }
+      if (!kept()) return;
       job.controller = null;
       record.status = "failed";
-      record.error = error instanceof AbortedError ? "Stopped" : errorMessage(error);
+      record.error = message;
       record.content = job.content;
       this.trigger("change", job);
       await this.save(record);

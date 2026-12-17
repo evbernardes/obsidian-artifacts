@@ -1,5 +1,6 @@
 // Templates and artifacts as files in the vault.
 import { type App, getFrontMatterInfo, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
+import { chatLog, type Draft, parseDraft, type Turn } from "./core/chat";
 import { type ArtifactMeta, type ArtifactVersion, type NewArtifact, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
 import { type PageState, parseState, stateText } from "./core/pageState";
 import { type ArtifactTemplate, type FormValues, parseTemplate, TemplateError } from "./core/template";
@@ -187,7 +188,112 @@ export class Store {
   /** The files the artifact owns, besides the versions and the note. */
   extraFiles(meta: ArtifactMeta): string[] {
     const state = this.statePath(meta);
-    return state ? [state] : [];
+    return state ? [state, ...["draft.json", "draft", "chat"].map((name) => `${meta.folder}/${name}`)] : [];
+  }
+
+  // Chat: draft.json, the page after each change in draft/, committed logs in chat/
+
+  private chatPath(meta: ArtifactMeta, name: string): string {
+    if (!this.statePath(meta)) throw new Error("Move the artifact to its own folder to chat about it");
+    return `${meta.folder}/${name}`;
+  }
+
+  private async write(path: string, text: string): Promise<void> {
+    const { adapter } = this.app.vault;
+    const folder = path.slice(0, path.lastIndexOf("/"));
+    if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
+    await adapter.write(path, text);
+  }
+
+  async readDraft(meta: ArtifactMeta): Promise<Draft | null> {
+    if (!this.statePath(meta)) return null;
+    const path = this.chatPath(meta, "draft.json");
+    if (!(await this.app.vault.adapter.exists(path))) return null;
+    try {
+      return parseDraft(await this.app.vault.adapter.read(path));
+    } catch (error) {
+      throw new Error(`draft.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async writeDraft(meta: ArtifactMeta, draft: Draft): Promise<void> {
+    await this.write(this.chatPath(meta, "draft.json"), JSON.stringify(draft, null, 1));
+  }
+
+  /** The draft's current page: its last step, else the base version. */
+  async draftPage(meta: ArtifactMeta, draft: Draft): Promise<string> {
+    if (draft.steps) return this.app.vault.adapter.read(this.chatPath(meta, `draft/${draft.steps}.html`));
+    const base = meta.versions.find((v) => v.version === draft.base);
+    if (!base) throw new Error(`v${draft.base} is missing`);
+    return this.readVersion(meta, base);
+  }
+
+  /** Writes the page as the next step, which it returns; the draft is the caller's to write. */
+  async addStep(meta: ArtifactMeta, draft: Draft, html: string): Promise<number> {
+    await this.write(this.chatPath(meta, `draft/${draft.steps + 1}.html`), html);
+    return ++draft.steps;
+  }
+
+  /** Keeps the turns up to `turnIndex` and the steps they made. */
+  async backTo(meta: ArtifactMeta, draft: Draft, turnIndex: number): Promise<Draft> {
+    const turns = draft.turns.slice(0, turnIndex + 1);
+    const next = { ...draft, turns, steps: turns.reduce((max, t) => Math.max(max, t.step ?? 0), 0) };
+    await this.writeDraft(meta, next);
+    for (let step = next.steps + 1; step <= draft.steps; step++) {
+      const path = this.chatPath(meta, `draft/${step}.html`);
+      if (await this.app.vault.adapter.exists(path)) await this.app.vault.adapter.remove(path);
+    }
+    return next;
+  }
+
+  /** The draft's page as a new version, its chat kept beside it. */
+  async commitDraft(meta: ArtifactMeta, comment: string): Promise<ArtifactVersion> {
+    const draft = await this.readDraft(meta);
+    if (!draft?.steps) throw new Error("the draft has no change to commit");
+    const replies = draft.turns.filter((t) => t.role === "assistant" && !t.error);
+    const last = replies[replies.length - 1];
+    const version = await this.addVersion(meta, await this.draftPage(meta, draft), {
+      request: comment,
+      base: draft.base,
+      connection: last?.connection,
+      model: last?.model,
+      seconds: replies.reduce((sum, t) => sum + (t.seconds ?? 0), 0),
+    });
+    await this.write(this.chatPath(meta, `chat/v${version.version}.json`), JSON.stringify(chatLog(draft), null, 1));
+    await this.discardDraft(meta);
+    return version;
+  }
+
+  async discardDraft(meta: ArtifactMeta): Promise<void> {
+    const { adapter } = this.app.vault;
+    const file = this.chatPath(meta, "draft.json");
+    const folder = this.chatPath(meta, "draft");
+    if (await adapter.exists(file)) await adapter.remove(file);
+    if (await adapter.exists(folder)) await adapter.rmdir(folder, true);
+  }
+
+  /** The committed chats, by the version they made. */
+  async chatLogs(meta: ArtifactMeta): Promise<Map<number, Turn[]>> {
+    const logs = new Map<number, Turn[]>();
+    const { adapter } = this.app.vault;
+    if (!this.statePath(meta) || !(await adapter.exists(this.chatPath(meta, "chat")))) return logs;
+    for (const path of (await adapter.list(this.chatPath(meta, "chat"))).files) {
+      const version = /\/v(\d+)\.json$/.exec(path)?.[1];
+      if (!version) continue;
+      try {
+        const turns: unknown = JSON.parse(await adapter.read(path));
+        if (!Array.isArray(turns)) throw new Error("not a chat log");
+        logs.set(Number(version), turns as Turn[]);
+      } catch (error) {
+        throw new Error(`chat/v${version}.json: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return logs;
+  }
+
+  async clearChatLogs(meta: ArtifactMeta): Promise<void> {
+    const folder = this.chatPath(meta, "chat");
+    if (await this.app.vault.adapter.exists(folder)) await this.app.vault.adapter.rmdir(folder, true);
   }
 
   async createArtifact(spec: NewArtifact): Promise<TFile> {
@@ -233,7 +339,7 @@ export class Store {
     const own = new Set([meta.path, ...meta.versions.map((v) => `${meta.folder}/${v.file}`), ...this.extraFiles(meta)]);
     const folder = this.app.vault.getFolderByPath(meta.folder);
     const whole = folder && meta.folder !== this.artifactsFolder && folder.children.every((c) => own.has(c.path));
-    const targets = whole ? [folder] : [...own].map((path) => this.app.vault.getFileByPath(path));
+    const targets = whole ? [folder] : [...own].map((path) => this.app.vault.getAbstractFileByPath(path));
     for (const target of targets) if (target) await this.app.fileManager.trashFile(target);
   }
 
