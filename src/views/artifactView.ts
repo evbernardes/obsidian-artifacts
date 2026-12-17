@@ -16,13 +16,14 @@ import {
 import { type ArtifactMeta, type ArtifactVersion, baseOf, nextVersion } from "../core/artifact";
 import type { Attachment, Draft, Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
-import type { Connection } from "../core/connection";
+import { type Connection, setEffort } from "../core/connection";
 import { frameHtml } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import { clipText } from "../core/template";
 import { chatMessages, type Job } from "../jobs";
 import type ArtifactsPlugin from "../main";
 import { fileChip, renderFailure, renderLive, renderTurn, type TurnAction } from "../ui/chatView";
+import { fillEfforts } from "../ui/effort";
 import { askText, confirm, pick } from "../ui/pickers";
 import { preflight } from "../ui/preflight";
 import { errorMessage } from "../ui/progress";
@@ -289,6 +290,13 @@ export class ArtifactView extends ItemView {
     select.addEventListener("change", () => {
       ArtifactView.connectionId = select.value;
       this.plugin.refreshChats();
+    });
+    if (!conn?.model) return;
+    const effort = el.createEl("select", { cls: "dropdown", attr: { "aria-label": `Reasoning for ${conn.model}` } });
+    fillEfforts(effort, conn);
+    effort.addEventListener("change", () => {
+      setEffort(conn, effort.value);
+      void this.plugin.saveSettings();
     });
   }
 

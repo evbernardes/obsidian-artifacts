@@ -59,7 +59,7 @@ export function renderTurn(el: HTMLElement, turn: Turn, app: App, sourcePath: st
     if (turn.text) void MarkdownRenderer.render(app, turn.text, bubble.createDiv("artifacts-bubble-prose"), sourcePath, component);
     let change = turn.wholePage ? "whole page" : turn.edits ? `${turn.edits} ${turn.edits === 1 ? "edit" : "edits"}` : "no change";
     if (turn.step) change += ` → step ${turn.step}`;
-    const details = [turn.model, turn.seconds === undefined ? "" : `${turn.seconds} s`, change].filter(Boolean);
+    const details = [turn.model, turn.effort ? `reasoning ${turn.effort}` : "", turn.seconds === undefined ? "" : `${turn.seconds} s`, change].filter(Boolean);
     bubble.createDiv({ cls: "artifacts-message-meta", text: details.join(" · ") });
   }
   renderActions(bubble, actions);

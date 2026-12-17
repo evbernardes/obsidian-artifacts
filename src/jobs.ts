@@ -2,7 +2,7 @@
 import { type EventRef, Events, normalizePath } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import { buildChatMessages, type Draft, type Turn } from "./core/chat";
-import { AbortedError, chat, type ChatMessage } from "./core/connection";
+import { AbortedError, chat, type ChatMessage, effortOf } from "./core/connection";
 import { applyEdits, parseReply } from "./core/edits";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
 import type ArtifactsPlugin from "./main";
@@ -94,11 +94,13 @@ const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProg
   check();
 
   const { meta, draft } = await chatTarget(plugin, record);
+  const effort = effortOf(ready.connection);
   const turn: Turn = {
     role: "assistant",
     text: reply.prose,
     connection: ready.connection.name,
     model: ready.connection.model,
+    ...(effort ? { effort } : {}),
     seconds: Math.round(seconds),
     created: new Date().toISOString(),
   };
@@ -138,7 +140,8 @@ const HANDLERS: Record<JobKind, JobHandler> = {
       const draft = meta && (await plugin.store.readDraft(meta));
       if (!meta || draft?.turns[draft.turns.length - 1]?.role !== "user") return;
       const { name, model } = ready.connection;
-      draft.turns.push({ role: "assistant", text: "", error, ...(content.trim() ? { partial: content } : {}), connection: name, model, created: new Date().toISOString() });
+      const effort = effortOf(ready.connection);
+      draft.turns.push({ role: "assistant", text: "", error, ...(content.trim() ? { partial: content } : {}), connection: name, model, ...(effort ? { effort } : {}), created: new Date().toISOString() });
       await plugin.store.writeDraft(meta, draft);
     },
   },

@@ -116,7 +116,7 @@ The view shows:
 | Changes | Lines changed since the version it was made from |
 | Before / after | Both versions side by side |
 
-The chat button opens a conversation about the artifact. Questions get answers without touching the page; a requested change edits a draft, shown at the top of the version list with its changes. Each change is a step, and **Back to here** returns to one. **Commit** saves the draft as a new version with a comment and keeps its chat beside it; **Discard** drops it, and the eraser clears the kept chats. Files dropped on the message box, or added with the clip, go with the message as text.
+The chat button opens a conversation about the artifact. The dropdowns under the message box pick the connection and its reasoning effort; the effort is saved for that model, the same one Settings shows, and each reply shows the effort it used. Questions get answers without touching the page; a requested change edits a draft, shown at the top of the version list with its changes. Each change is a step, and **Back to here** returns to one. **Commit** saves the draft as a new version with a comment and keeps its chat beside it; **Discard** drops it, and the eraser clears the kept chats. Files dropped on the message box, or added with the clip, go with the message as text.
 
 Other icons share the artifact on the network (desktop; see: [Sharing](#sharing)), open the note and open the page in the browser (desktop).
 

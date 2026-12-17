@@ -41,6 +41,10 @@ describe("chatLog", () => {
     expect(log[3]).not.toHaveProperty("partial");
     expect(log[3].error).toBe("Stopped");
   });
+
+  it("keeps the effort of a turn", () => {
+    expect(chatLog({ ...draft, turns: [turn("assistant", "Hi", { effort: "low" })] })[0].effort).toBe("low");
+  });
 });
 
 describe("parseDraft", () => {

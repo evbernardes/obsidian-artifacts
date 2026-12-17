@@ -22,6 +22,8 @@ export interface Turn {
   partial?: string;
   connection?: string;
   model?: string;
+  /** assistant: the reasoning effort sent, when one was. */
+  effort?: string;
   seconds?: number;
   created: string;
 }
