@@ -33,14 +33,12 @@ export class JobModal extends Modal {
       this.close();
       return;
     }
-    const { status, error } = job.record;
+    const { status } = job.record;
     const running = status === "running";
-    if (running) this.progress.show(job.content, job.reasoning, (Date.now() - job.startedAt) / 1000);
+    // a finished reply is drawn once, so reading its output isn't interrupted
+    if (running || status !== this.shownStatus) this.progress.follow(job);
     if (status === this.shownStatus) return;
     this.shownStatus = status;
-
-    if (!running) this.progress.show(job.content, job.reasoning);
-    this.progress.error(running ? "" : status === "failed" ? (error ?? "Failed") : "Interrupted");
 
     this.footer.empty();
     this.footer.createDiv("artifacts-spacer");

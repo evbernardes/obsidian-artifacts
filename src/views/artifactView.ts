@@ -12,6 +12,17 @@ import { errorMessage, ProgressBox } from "../ui/progress";
 
 export const ARTIFACT_VIEW = "artifacts-artifact";
 
+/** The part of the chat that follows this artifact's update job. */
+interface JobArea {
+  el: HTMLElement;
+  request: HTMLElement;
+  progress: ProgressBox;
+  buttons: HTMLElement;
+  send: HTMLButtonElement;
+  /** The job and status the buttons were made for. */
+  shown: string;
+}
+
 type Mode = "page" | "changes" | "compare";
 const MODES: Array<[Mode, string]> = [
   ["page", "Page"],
@@ -49,7 +60,7 @@ export class ArtifactView extends ItemView {
   private stage!: HTMLElement;
   private chat!: HTMLElement;
   private messages!: HTMLElement;
-  private progress: ProgressBox | null = null;
+  private jobArea: JobArea | null = null;
   private renderToken = 0;
   private dark = false;
   private resetButton: HTMLButtonElement | null = null;
@@ -122,6 +133,8 @@ export class ArtifactView extends ItemView {
       }),
     );
     this.dark = isDark(this.contentEl);
+    this.registerEvent(this.plugin.jobs.on("change", () => this.showJob()));
+    this.registerInterval(window.setInterval(() => this.showJob(), 1000));
     this.registerDomEvent(window, "message", (e) => this.onFrameMessage(e));
   }
 
@@ -217,6 +230,11 @@ export class ArtifactView extends ItemView {
     this.renderToolbar();
     this.renderChat();
     void this.renderStage();
+  }
+
+  /** Shows a version about to appear in the note; the metadata cache event reloads the view. */
+  select(path: string, version: number) {
+    if (path === this.path) this.selected = version;
   }
 
   private version(): ArtifactVersion | null {
@@ -350,16 +368,13 @@ export class ArtifactView extends ItemView {
     const chat = this.chat;
     chat.toggle(ArtifactView.chatOpen && !!this.meta);
     if (!ArtifactView.chatOpen || !this.meta) return;
-    // keep a running request's box: rebuild only when idle
-    if (this.progress?.running) {
-      this.renderMessages();
-      return;
-    }
     chat.empty();
     this.messages = chat.createDiv("artifacts-messages");
     this.renderMessages();
-    this.progress = new ProgressBox(chat);
-    this.progress.el.hide();
+    const area = chat.createDiv();
+    const asked = area.createDiv("artifacts-muted");
+    const progress = new ProgressBox(area);
+    const buttons = area.createDiv("artifacts-footer");
 
     const composer = chat.createDiv("artifacts-composer");
     const input = composer.createEl("textarea", { attr: { placeholder: `Change for v${this.selected}`, rows: "3" } });
@@ -374,17 +389,18 @@ export class ArtifactView extends ItemView {
     const send = row.createEl("button", { cls: "mod-cta", text: "Send" });
 
     const run = async () => {
-      if (this.progress?.running) {
-        this.progress.stop();
+      const job = this.plugin.jobs.byTarget(this.path);
+      if (job?.record.status === "running") {
+        await this.plugin.jobs.cancel(job.record.id);
         return;
       }
       const request = input.value.trim();
-      if (!request) return;
-      send.setText("Stop");
+      if (!request || send.disabled) return;
+      send.disabled = true;
       try {
         await this.update(request, select.value, () => (input.value = ""));
       } finally {
-        send.setText("Send");
+        send.disabled = false;
       }
     };
     send.addEventListener("click", run);
@@ -394,6 +410,33 @@ export class ArtifactView extends ItemView {
         void run();
       }
     });
+    this.jobArea = { el: area, request: asked, progress, buttons, send, shown: "" };
+    area.hide();
+    this.showJob();
+  }
+
+  private showJob() {
+    const area = this.jobArea;
+    if (!area) return;
+    const { jobs } = this.plugin;
+    const job = jobs.byTarget(this.path);
+    const shown = job ? `${job.record.id} ${job.record.status}` : "";
+    const running = job?.record.status === "running";
+    // a finished reply is drawn once, so reading its output isn't interrupted
+    if (job && (running || shown !== area.shown)) area.progress.follow(job);
+    if (shown === area.shown) return;
+    area.shown = shown;
+    area.el.toggle(!!job);
+    area.send.setText(running ? "Stop" : "Send");
+    area.buttons.empty();
+    if (!job) return;
+    const { id, request } = job.record;
+    area.request.setText(`Updating: ${request}`);
+    area.buttons.toggle(!running);
+    if (running) return;
+    area.buttons.createDiv("artifacts-spacer");
+    area.buttons.createEl("button", { text: "Retry" }).addEventListener("click", () => void jobs.retry(id));
+    area.buttons.createEl("button", { text: "Dismiss" }).addEventListener("click", () => void jobs.dismiss(id));
   }
 
   private renderMessages() {
@@ -422,38 +465,27 @@ export class ArtifactView extends ItemView {
   private async update(request: string, connectionId: string, sent: () => void) {
     const meta = this.meta;
     const base = this.version();
-    if (!meta || !base || !this.progress) return;
+    if (!meta || !base) return;
     const ready = await preflight(this.plugin, connectionId);
     if (!ready) return;
-    const html = await this.plugin.store.readVersion(meta, base);
-    // the file keeps track of its path if the artifact is renamed while the model answers
+    // the file keeps track of its path if the artifact is renamed meanwhile
     const note = this.app.vault.getFileByPath(meta.path);
-    this.progress.el.show();
-    const reply = await this.progress.run(
-      this.plugin,
-      ready,
-      [
-        { role: "system", content: this.plugin.settings.updatePrompt },
-        { role: "user", content: `Current page (v${base.version}):\n\n\`\`\`html\n${html}\n\`\`\`\n\nChange: ${request}` },
-      ],
-      "Updating",
-    );
-    if (!reply) return;
-    try {
-      const current = (note && this.plugin.store.getArtifact(note.path)) || meta;
-      const version = await this.plugin.store.addVersion(current, reply.html, {
-        request,
+    const html = await this.plugin.store.readVersion(meta, base);
+    await this.plugin.jobs.start(
+      {
+        kind: "update",
+        title: meta.name,
+        connectionId: ready.connection.id,
+        messages: [
+          { role: "system", content: this.plugin.settings.updatePrompt },
+          { role: "user", content: `Current page (v${base.version}):\n\n\`\`\`html\n${html}\n\`\`\`\n\nChange: ${request}` },
+        ],
+        target: note?.path ?? meta.path,
         base: base.version,
-        connection: ready.connection.name,
-        model: ready.connection.model,
-        seconds: reply.result.seconds,
-      });
-      sent();
-      this.selected = version.version;
-      this.progress.el.hide();
-      // the metadata cache event reloads the view with the new version
-    } catch (error) {
-      this.progress.fail(`Saving failed: ${errorMessage(error)}`);
-    }
+        request,
+      },
+      ready,
+    );
+    sent();
   }
 }

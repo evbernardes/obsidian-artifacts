@@ -183,6 +183,13 @@ export default class ArtifactsPlugin extends Plugin {
     new Notice(message, 0);
   }
 
+  /** The open views of an artifact move to its new version. */
+  versionAdded(path: string, version: number) {
+    for (const leaf of this.app.workspace.getLeavesOfType(ARTIFACT_VIEW)) {
+      if (leaf.view instanceof ArtifactView) leaf.view.select(path, version);
+    }
+  }
+
   async importArtifact() {
     const result = await new ImportModal(this).ask();
     if (!result) return;
@@ -264,6 +271,7 @@ export default class ArtifactsPlugin extends Plugin {
     try {
       const open = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).filter((l) => (l.view as ArtifactView).getState().path === meta.path);
       await this.store.deleteArtifact(meta);
+      await this.jobs.cancelTarget(meta.path);
       for (const leaf of open) leaf.detach();
     } catch (error) {
       this.notify(`Deleting ${meta.name} failed: ${errorMessage(error)}`);

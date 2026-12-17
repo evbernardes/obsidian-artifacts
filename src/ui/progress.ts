@@ -1,6 +1,7 @@
 // A running request: elapsed time, size received, and the reply as it arrives.
-import { AbortedError, chat, type ChatMessage, type ChatResult } from "../core/connection";
+import { chat, type ChatMessage, type ChatResult } from "../core/connection";
 import { extractHtml } from "../core/html";
+import type { Job } from "../jobs";
 import type ArtifactsPlugin from "../main";
 import type { Ready } from "./preflight";
 
@@ -41,8 +42,6 @@ export class ProgressBox {
   private reasoningEl: HTMLSpanElement;
   private contentEl: HTMLSpanElement;
   private errorEl: HTMLElement;
-  private controller: AbortController | null = null;
-  private timer = 0;
   /** Whether the output was open: kept across runs. */
   static showOutput = false;
 
@@ -61,14 +60,6 @@ export class ProgressBox {
     this.errorEl.hide();
   }
 
-  get running(): boolean {
-    return this.controller !== null;
-  }
-
-  stop() {
-    this.controller?.abort();
-  }
-
   show(content: string, reasoning: string, seconds?: number) {
     const parts = seconds === undefined ? [] : [`${Math.round(seconds)} s`];
     if (reasoning) parts.push(`thinking ${reasoning.length.toLocaleString()} chars`);
@@ -84,35 +75,14 @@ export class ProgressBox {
     this.errorEl.show();
   }
 
-  /** The error of a job, hidden when empty. */
-  error(message: string) {
-    this.errorEl.setText(message);
-    this.errorEl.toggle(!!message);
-  }
-
-  /** Sends the messages and returns the HTML of the reply, or null after showing why not. */
-  async run(plugin: ArtifactsPlugin, ready: Ready, messages: ChatMessage[], label: string): Promise<HtmlReply | null> {
-    this.errorEl.hide();
-    this.controller = new AbortController();
-    const started = Date.now();
-    let content = "";
-    let reasoning = "";
-    this.status.setText(`${label} with ${ready.connection.name} (${ready.connection.model})…`);
-    this.timer = window.setInterval(() => this.show(content, reasoning, (Date.now() - started) / 1000), 1000);
-    try {
-      const reply = await requestHtml(plugin, ready, messages, this.controller.signal, (c, r) => {
-        content = c;
-        reasoning = r;
-      });
-      this.show(content, reasoning, reply.result.seconds);
-      return reply;
-    } catch (error) {
-      this.show(content, reasoning, (Date.now() - started) / 1000);
-      this.fail(error instanceof AbortedError ? "Stopped" : errorMessage(error));
-      return null;
-    } finally {
-      window.clearInterval(this.timer);
-      this.controller = null;
+  /** A job's reply so far, or why it ended. */
+  follow({ record, content, reasoning, startedAt }: Job) {
+    if (record.status === "running") {
+      this.show(content, reasoning, (Date.now() - startedAt) / 1000);
+      this.errorEl.hide();
+    } else {
+      this.show(content, reasoning);
+      this.fail(record.status === "failed" ? (record.error ?? "Failed") : "Interrupted");
     }
   }
 }

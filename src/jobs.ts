@@ -37,13 +37,14 @@ const HANDLERS: Record<JobKind, JobHandler> = {
     async finish(plugin, { record }, ready, reply) {
       const meta = plugin.store.getArtifact(record.target!);
       if (!meta) throw new Error("the artifact was deleted");
-      await plugin.store.addVersion(meta, reply.html, {
+      const version = await plugin.store.addVersion(meta, reply.html, {
         request: record.request!,
         base: record.base,
         connection: ready.connection.name,
         model: ready.connection.model,
         seconds: reply.result.seconds,
       });
+      plugin.versionAdded(meta.path, version.version);
     },
   },
 };
@@ -93,6 +94,10 @@ export class JobManager extends Events {
   }
 
   async start(fields: Omit<JobRecord, "id" | "device" | "status" | "started">, ready: Ready): Promise<Job> {
+    // a new request on an artifact replaces its failed or interrupted one
+    for (const old of [...this.jobs.values()]) {
+      if (fields.target && old.record.target === fields.target && !old.controller) await this.dismiss(old.record.id);
+    }
     const record: JobRecord = { ...fields, id: newJobId(), device: this.device, status: "running", started: new Date().toISOString() };
     const job: Job = { record, controller: new AbortController(), content: "", reasoning: "", startedAt: Date.now() };
     this.jobs.set(record.id, job);
@@ -132,6 +137,11 @@ export class JobManager extends Events {
 
   byTarget(path: string): Job | undefined {
     return [...this.jobs.values()].reverse().find((j) => j.record.target === path);
+  }
+
+  /** Stops and removes the jobs working on an artifact, as when it is deleted. */
+  async cancelTarget(path: string): Promise<void> {
+    for (const job of [...this.jobs.values()]) if (job.record.target === path) await this.cancel(job.record.id);
   }
 
   renamed(oldPath: string, newPath: string) {
