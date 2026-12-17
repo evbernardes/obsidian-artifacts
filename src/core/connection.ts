@@ -50,7 +50,7 @@ export class AbortedError extends Error {
   }
 }
 
-export type ProblemKind = "unreachable" | "needs_key" | "no_model" | "http" | "bad_reply";
+export type ProblemKind = "unreachable" | "needs_key" | "no_model" | "http" | "bad_reply" | "cut_off";
 
 export class ConnectionError extends Error {
   name = "ConnectionError";
@@ -88,11 +88,12 @@ function problemFor(conn: Connection, response: HttpResponse): ConnectionError {
   return new ConnectionError("http", errorText(conn, response));
 }
 
-async function send<T>(conn: Connection, request: () => Promise<T>): Promise<T> {
+async function send<T>(conn: Connection, request: () => Promise<T>, started: () => boolean = () => false): Promise<T> {
   try {
     return await request();
   } catch (error) {
     if (error instanceof NetworkError) {
+      if (started()) throw new ConnectionError("cut_off", `${conn.name} (${apiBase(conn.baseUrl)}) stopped mid-reply: ${error.message}`);
       throw new ConnectionError("unreachable", `${conn.name} (${apiBase(conn.baseUrl)}) did not answer: ${error.message}`);
     }
     throw error;
@@ -207,9 +208,11 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
   let finishReason: string | null = null;
   let streamError = "";
   const parser = new SseParser();
+  let received = false;
 
   const onChunk = http.streams
     ? (text: string) => {
+        received = true;
         for (const event of parser.push(text) as Array<Record<string, any>>) {
           if (event.error) streamError = event.error.message ?? JSON.stringify(event.error);
           const choice = event.choices?.[0];
@@ -228,6 +231,7 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
       signal: options.signal,
       onChunk,
     }),
+    () => received,
   );
   if (response.status < 200 || response.status >= 300) throw problemFor(conn, response);
 
@@ -243,6 +247,9 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
     options.onProgress?.(content, reasoning);
   }
 
+  if (http.streams && !parser.done && finishReason === null && !streamError) {
+    throw new ConnectionError("cut_off", `${conn.name} stopped mid-reply: the stream ended early`);
+  }
   if (streamError) throw new ConnectionError("http", `${conn.name}: ${streamError}`);
   if (!content.trim()) {
     const why = finishReason === "length" ? " (it ran out of tokens while reasoning)" : "";

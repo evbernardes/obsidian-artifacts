@@ -29,6 +29,13 @@ beforeAll(async () => {
           res.end('data: {"choices":[{"delta":{"reasoning_content":"hmm"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
           return;
         }
+        if (lastBody.model === "reset" || lastBody.model === "short") {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n');
+          if (lastBody.model === "short") res.end();
+          else setTimeout(() => req.socket.destroy(), 20);
+          return;
+        }
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         const pieces = ['data: {"choices":[{"delta":{"reasoning":"think"}}]}\n\n', 'data: {"choices":[{"delta":{"content":"Hel"}}]}\n', '\ndata: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n"];
         let i = 0;
@@ -110,6 +117,18 @@ describe("chat", () => {
   it("explains an empty answer cut by the token limit", async () => {
     const error = await chat(conn({ model: "empty" }), "", [], nodeHttp).catch((e) => e);
     expect(error.message).toMatch(/ran out of tokens/);
+  });
+
+  it("reports a stream reset mid-reply", async () => {
+    const error = await chat(conn({ model: "reset", timeoutSeconds: 1 }), "", [], nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("cut_off");
+    expect(error.message).toMatch(/stopped mid-reply/);
+  });
+
+  it("reports a stream that ends early", async () => {
+    const error = await chat(conn({ model: "short" }), "", [], nodeHttp).catch((e) => e);
+    expect(error.kind).toBe("cut_off");
+    expect(error.message).toMatch(/the stream ended early/);
   });
 
   it("times out and can be stopped", async () => {
