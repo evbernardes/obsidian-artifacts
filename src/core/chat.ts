@@ -12,6 +12,8 @@ export interface Turn {
   /** user: the message; assistant: the reply's prose. */
   text: string;
   files?: Attachment[];
+  /** user: the custom message the text was inserted from. */
+  snippet?: string;
   /** assistant: the draft step this reply made, 1-based. */
   step?: number;
   /** Edit blocks applied. */

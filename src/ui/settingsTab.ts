@@ -70,7 +70,45 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Instructions").setHeading();
     this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
     this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
+
+    this.customMessages(containerEl);
     containerEl.scrollTop = scroll;
+  }
+
+  /** Reusable chat messages: name and text rows, as the form's custom rows. */
+  private customMessages(el: HTMLElement) {
+    const settings = this.plugin.settings;
+    const save = () => void this.plugin.saveSettings();
+    new Setting(el).setName("Custom messages").setHeading();
+    const list = el.createDiv();
+    const row = (item: { name: string; text: string }) => {
+      const div = list.createDiv("artifacts-custom-row");
+      const name = div.createEl("input", { type: "text", attr: { placeholder: "Name" } });
+      const text = div.createEl("input", { type: "text", attr: { placeholder: "Text" } });
+      name.value = item.name;
+      text.value = item.text;
+      name.addEventListener("input", () => {
+        item.name = name.value;
+        save();
+      });
+      text.addEventListener("input", () => {
+        item.text = text.value;
+        save();
+      });
+      const remove = div.createEl("button", { text: "×", attr: { "aria-label": "Remove" } });
+      remove.addEventListener("click", () => {
+        settings.customMessages = settings.customMessages.filter((x) => x !== item);
+        div.remove();
+        save();
+      });
+    };
+    for (const item of settings.customMessages) row(item);
+    el.createEl("button", { cls: "artifacts-add", text: "+ Message" }).addEventListener("click", () => {
+      const item = { name: "", text: "" };
+      settings.customMessages.push(item);
+      row(item);
+      save();
+    });
   }
 
   private sharing(el: HTMLElement, sharing: Sharing) {

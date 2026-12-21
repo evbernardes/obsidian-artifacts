@@ -75,6 +75,7 @@ export class ArtifactView extends ItemView {
   private input: HTMLTextAreaElement | null = null;
   private chips: HTMLElement | null = null;
   private pickers: HTMLElement | null = null;
+  private messageButton: HTMLButtonElement | null = null;
   private sendButton: HTMLButtonElement | null = null;
   private draft: Draft | null = null;
   /** The stage shows the draft rather than the selected version. */
@@ -86,6 +87,8 @@ export class ArtifactView extends ItemView {
   private draftToken = 0;
   /** The composer's content, kept over re-renders. */
   private typed = "";
+  /** The custom message the composer's text was inserted from, until edited or sent. */
+  private snippet = "";
   private attached: Attachment[] = [];
   /** True from Send until the job starts. */
   private sending = false;
@@ -291,6 +294,8 @@ export class ArtifactView extends ItemView {
       ArtifactView.connectionId = select.value;
       this.plugin.refreshChats();
     });
+    const messages = this.plugin.settings.customMessages.filter((m) => m.name.trim());
+    this.updateMessageButton();
     if (!conn?.model) return;
     const effort = el.createEl("select", { cls: "dropdown", attr: { "aria-label": `Reasoning for ${conn.model}` } });
     fillEfforts(effort, conn);
@@ -458,11 +463,18 @@ export class ArtifactView extends ItemView {
     const input = composer.createEl("textarea", { attr: { rows: "3" } });
     this.input = input;
     input.value = this.typed;
-    input.addEventListener("input", () => (this.typed = input.value));
+    input.addEventListener("input", () => {
+      this.typed = input.value;
+      this.snippet = "";
+    });
     const row = composer.createDiv("artifacts-composer-row");
     const clip = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Add a file" } });
     setIcon(clip, "paperclip");
     clip.addEventListener("click", (event) => this.addFileMenu(event));
+    this.messageButton = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Insert a custom message" } });
+    setIcon(this.messageButton, "sticky-note");
+    this.messageButton.addEventListener("click", (event) => this.messageMenu(event));
+    this.updateMessageButton();
     this.chips = row.createDiv("artifacts-chips");
     this.pickers = row.createDiv("artifacts-pickers");
     this.renderPickers();
@@ -501,6 +513,35 @@ export class ArtifactView extends ItemView {
         this.renderChips();
       });
     }
+  }
+
+  /** Greys the message button out with an explanation when there are no custom messages. */
+  private updateMessageButton() {
+    if (!this.messageButton) return;
+    const count = this.plugin.settings.customMessages.filter((m) => m.name.trim()).length;
+    this.messageButton.disabled = count === 0;
+    this.messageButton.title = count === 0 ? "No custom messages yet — add some in Settings → Artifacts" : "Insert a custom message";
+  }
+
+  private messageMenu(event: MouseEvent) {
+    const messages = this.plugin.settings.customMessages.filter((m) => m.name.trim());
+    const menu = new Menu();
+    for (const m of messages) {
+      menu.addItem((item) =>
+        item.setTitle(m.name).onClick(() => {
+          const input = this.input;
+          if (!input) return;
+          const start = input.selectionStart ?? input.value.length;
+          const end = input.selectionEnd ?? input.value.length;
+          input.value = input.value.slice(0, start) + m.text + input.value.slice(end);
+          input.selectionStart = input.selectionEnd = start + m.text.length;
+          this.typed = input.value;
+          this.snippet = m.name;
+          input.focus();
+        }),
+      );
+    }
+    menu.showAtMouseEvent(event);
   }
 
   private addFileMenu(event: MouseEvent) {
@@ -744,21 +785,24 @@ export class ArtifactView extends ItemView {
     const base = this.version();
     const text = this.typed.trim();
     const files = this.attached;
+    const snippet = this.snippet;
     if (!meta || !base || this.sending || (!text && !files.length)) return;
     this.typed = "";
     this.attached = [];
+    this.snippet = "";
     if (this.input) this.input.value = "";
     this.renderChips();
     await this.whileSending(async () => {
       try {
         const draft = (await this.plugin.store.readDraft(meta)) ?? { base: base.version, turns: [], steps: 0 };
-        draft.turns.push({ role: "user", text, ...(files.length ? { files } : {}), created: new Date().toISOString() });
+        draft.turns.push({ role: "user", text, ...(files.length ? { files } : {}), ...(snippet ? { snippet } : {}), created: new Date().toISOString() });
         await this.plugin.store.writeDraft(meta, draft);
       } catch (error) {
         // nothing was kept: the message goes back to the box
         if (this.path === meta.path) {
           this.typed = text;
           this.attached = files;
+          this.snippet = snippet;
           this.renderChat();
         }
         throw error;
@@ -826,6 +870,7 @@ export class ArtifactView extends ItemView {
       if (this.path !== meta.path) return;
       this.typed = turn.text;
       this.attached = turn.files ?? [];
+      this.snippet = turn.snippet ?? "";
       await this.loadDraft();
       this.renderChat();
     } catch (error) {

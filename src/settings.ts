@@ -1,5 +1,11 @@
 import type { Connection } from "./core/connection";
 
+/** A reusable chat message, picked by name in the composer. */
+export interface CustomMessage {
+  name: string;
+  text: string;
+}
+
 export interface ArtifactsSettings {
   artifactsFolder: string;
   templatesFolder: string;
@@ -8,6 +14,7 @@ export interface ArtifactsSettings {
   defaultConnection: string;
   generationPrompt: string;
   chatPrompt: string;
+  customMessages: CustomMessage[];
 }
 
 export const DEFAULT_GENERATION_PROMPT = `You build single-file web pages that open in a sandboxed frame inside Obsidian.
@@ -51,6 +58,7 @@ export const DEFAULT_SETTINGS: ArtifactsSettings = {
   defaultConnection: "",
   generationPrompt: DEFAULT_GENERATION_PROMPT,
   chatPrompt: DEFAULT_CHAT_PROMPT,
+  customMessages: [],
 };
 
 export function newConnection(): Connection {
