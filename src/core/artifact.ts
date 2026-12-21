@@ -23,6 +23,8 @@ export interface ArtifactMeta {
   source: string;
   created: string;
   versions: ArtifactVersion[];
+  /** The version the artifact opens at; absent means the latest. */
+  head?: number;
   /** Listed by the local network server. */
   shared: boolean;
 }
@@ -59,11 +61,18 @@ export function versionFile(version: number): string {
   return `v${version}.html`;
 }
 
-/** The version a version is compared with: the one it was made from, else the one before. */
+/** The version a version is compared with: the one it was made from, else the one before; a deleted base falls back to the one before. */
 export function baseOf(versions: ArtifactVersion[], version: ArtifactVersion): ArtifactVersion | null {
-  if (version.base !== undefined) return versions.find((v) => v.version === version.base) ?? null;
   const before = versions.filter((v) => v.version < version.version);
-  return before[before.length - 1] ?? null;
+  const fallback = before[before.length - 1] ?? null;
+  if (version.base === undefined) return fallback;
+  return versions.find((v) => v.version === version.base) ?? fallback;
+}
+
+/** The version the artifact opens at: the recorded head when it still exists, else the latest. */
+export function headOf(versions: ArtifactVersion[], head?: number): ArtifactVersion | null {
+  const found = head === undefined ? undefined : versions.find((v) => v.version === head);
+  return found ?? versions[versions.length - 1] ?? null;
 }
 
 export function nextVersion(versions: ArtifactVersion[]): number {

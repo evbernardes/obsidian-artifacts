@@ -127,7 +127,7 @@ export class Store {
   private metaFrom(file: TFile): ArtifactMeta | null {
     const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (!fm || fm.artifact === undefined) return null;
-    return {
+    const meta: ArtifactMeta = {
       path: file.path,
       folder: file.parent?.path ?? "",
       name: file.basename,
@@ -137,6 +137,8 @@ export class Store {
       versions: readVersions(fm.versions),
       shared: fm.shared === true,
     };
+    if (fm.head !== undefined && fm.head !== null && Number.isInteger(Number(fm.head))) meta.head = Number(fm.head);
+    return meta;
   }
 
   listArtifacts(): ArtifactMeta[] {
@@ -364,6 +366,40 @@ export class Store {
       fm.versions = [...readVersions(fm.versions), version];
     });
     return version;
+  }
+
+  /** Records the version the artifact opens at. */
+  async setHead(meta: ArtifactMeta, version: number): Promise<void> {
+    const note = this.app.vault.getFileByPath(meta.path);
+    if (!note) throw new Error(`${meta.path} is missing`);
+    await this.app.fileManager.processFrontMatter(note, (fm) => {
+      fm.head = version;
+    });
+  }
+
+  /** Trashes the versions with their files, frontmatter entries and chat logs; the last version stays. Returns the meta as it now is. */
+  async deleteVersions(meta: ArtifactMeta, numbers: number[]): Promise<ArtifactMeta> {
+    const note = this.app.vault.getFileByPath(meta.path);
+    if (!note) throw new Error(`${meta.path} is missing`);
+    const kept = meta.versions.filter((v) => !numbers.includes(v.version));
+    if (!kept.length) throw new Error("an artifact needs at least one version");
+    for (const v of meta.versions.filter((v) => numbers.includes(v.version))) {
+      const file = this.app.vault.getFileByPath(`${meta.folder}/${v.file}`);
+      if (file) await this.app.fileManager.trashFile(file);
+      const log = `${meta.folder}/chat/v${v.version}.json`;
+      if (await this.app.vault.adapter.exists(log)) await this.app.vault.adapter.remove(log);
+    }
+    let head = meta.head;
+    if (head !== undefined && !kept.some((v) => v.version === head)) {
+      // the head was dropped: it moves to the previous remaining version, else the first one left
+      const dropped = head;
+      head = kept.filter((v) => v.version < dropped).pop()?.version ?? kept[0].version;
+    }
+    await this.app.fileManager.processFrontMatter(note, (fm) => {
+      fm.versions = readVersions(fm.versions).filter((v) => !numbers.includes(v.version));
+      if (meta.head !== undefined && head !== undefined) fm.head = head;
+    });
+    return { ...meta, versions: kept, ...(head !== undefined ? { head } : {}) };
   }
 }
 
