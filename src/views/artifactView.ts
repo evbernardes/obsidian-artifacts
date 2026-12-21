@@ -14,7 +14,7 @@ import {
   type WorkspaceLeaf,
 } from "obsidian";
 import { type ArtifactMeta, type ArtifactVersion, baseOf, nextVersion } from "../core/artifact";
-import type { Attachment, Draft, Turn } from "../core/chat";
+import { buildSummaryMessages, type Attachment, type Draft, type Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { type Connection, setEffort } from "../core/connection";
 import { frameHtml } from "../core/html";
@@ -89,6 +89,8 @@ export class ArtifactView extends ItemView {
   private typed = "";
   /** The custom message the composer's text was inserted from, until edited or sent. */
   private snippet = "";
+  /** The summarize job this view started, to pick up its reply when it ends. */
+  private summarizeJob: Job | null = null;
   private attached: Attachment[] = [];
   /** True from Send until the job starts. */
   private sending = false;
@@ -614,6 +616,32 @@ export class ArtifactView extends ItemView {
       this.shownJob = this.jobKey(job);
       void this.loadDraft();
     } else if (job && this.live) this.showLive(job);
+    this.checkSummarize();
+  }
+
+  /** Picks up the reply of the summarize job this view started, once it ends. */
+  private checkSummarize() {
+    const job = this.summarizeJob;
+    if (!job) return;
+    const live = this.plugin.jobs.jobs.get(job.record.id);
+    if (live && live.record.status !== "failed") return;
+    this.summarizeJob = null;
+    this.renderHeader(this.plugin.jobs.byTarget(this.path)?.record.status === "running");
+    if (live) {
+      this.plugin.notify(`Summarize failed: ${live.record.error ?? "unknown error"}`);
+      return;
+    }
+    if (job.controller?.signal.aborted) return;
+    const text = job.content.trim();
+    if (text) void this.keepSummary(text);
+  }
+
+  /** Asks for a name and keeps the summary as a custom message. */
+  private async keepSummary(text: string) {
+    const name = await askText(this.app, "Name the custom message", text.slice(0, 80), "Save");
+    if (!name) return;
+    this.plugin.settings.customMessages.push({ name, text });
+    await this.plugin.saveSettings();
   }
 
   /** Redraws the arriving reply, staying at the bottom when already there. */
@@ -698,6 +726,9 @@ export class ArtifactView extends ItemView {
     const discard = head.createEl("button", { text: "Discard" });
     discard.disabled = !draft;
     discard.addEventListener("click", () => void this.discard());
+    const summarize = head.createEl("button", { text: "Summarize" });
+    summarize.disabled = !draft?.turns.length || running || this.sending || !!this.summarizeJob;
+    summarize.addEventListener("click", () => void this.summarizeChat());
     const clear = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Clear chat logs" } });
     setIcon(clear, "eraser");
     clear.disabled = !this.logs.size;
@@ -736,6 +767,27 @@ export class ArtifactView extends ItemView {
     } catch (error) {
       this.plugin.notify(`Discarding the draft of ${meta.name} failed: ${errorMessage(error)}`);
     }
+  }
+
+  /** Starts the job that condenses the draft's conversation into one custom message. */
+  private async summarizeChat() {
+    const meta = this.meta;
+    const draft = this.draft;
+    if (!meta || !draft?.turns.length || this.summarizeJob) return;
+    const ready = await preflight(this.plugin, this.chosenConnection()?.id ?? "");
+    if (!ready) return;
+    const label = draft.steps ? `draft step ${draft.steps}` : `v${draft.base}`;
+    const job = await this.plugin.jobs.start(
+      {
+        kind: "summarize",
+        title: `${meta.name} · summary`,
+        connectionId: ready.connection.id,
+        messages: buildSummaryMessages(draft.turns, this.plugin.settings.customMessages, label),
+      },
+      ready,
+    );
+    this.summarizeJob = job;
+    this.renderHeader(this.plugin.jobs.byTarget(this.path)?.record.status === "running");
   }
 
   private async clearLogs() {

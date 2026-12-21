@@ -113,6 +113,12 @@ const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProg
   await plugin.store.writeDraft(meta, draft);
 };
 
+/** One summarization request: the reply stays in the job, nothing in the artifact changes. */
+const runSummarize: JobHandler["run"] = async (plugin, job, ready, signal, onProgress) => {
+  const result = await chat(ready.connection, ready.apiKey, job.record.messages, plugin.http(), { signal, onProgress });
+  onProgress(result.content, result.reasoning);
+};
+
 const HANDLERS: Record<JobKind, JobHandler> = {
   generate: {
     run: pageRun(async (plugin, { record }, ready, reply) => {
@@ -144,6 +150,9 @@ const HANDLERS: Record<JobKind, JobHandler> = {
       draft.turns.push({ role: "assistant", text: "", error, ...(content.trim() ? { partial: content } : {}), connection: name, model, ...(effort ? { effort } : {}), created: new Date().toISOString() });
       await plugin.store.writeDraft(meta, draft);
     },
+  },
+  summarize: {
+    run: runSummarize,
   },
 };
 

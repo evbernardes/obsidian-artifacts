@@ -2,7 +2,7 @@
 import type { NewArtifact } from "./artifact";
 import type { ChatMessage } from "./connection";
 
-export type JobKind = "generate" | "chat";
+export type JobKind = "generate" | "chat" | "summarize";
 export type JobStatus = "running" | "failed" | "interrupted";
 
 export interface JobRecord {

@@ -1,4 +1,5 @@
 // The draft a chat about an artifact works on, and the messages it sends.
+import type { CustomMessage } from "../settings";
 import type { ChatMessage } from "./connection";
 
 export interface Attachment {
@@ -57,6 +58,26 @@ export function buildChatMessages(system: string, turns: Turn[], page: string, l
 /** What a committed version keeps: turns without file texts or steps. */
 export function chatLog(draft: Draft): Turn[] {
   return draft.turns.map(({ step: _, partial: __, files, ...turn }) => (files ? { ...turn, files: files.map((f) => ({ ...f, text: "" })) } : turn));
+}
+
+/** The request that condenses a conversation into one reusable custom message; the page itself is not sent. */
+export function buildSummaryMessages(turns: Turn[], customMessages: CustomMessage[], label: string): ChatMessage[] {
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content: `You condense a conversation about changing one single-file HTML page (${label}) into a single reusable chat message. Reply with only that message: one instruction that reproduces what the conversation asked for and changed, keeping its explicit details. No preamble, no commentary.`,
+    },
+  ];
+  const used = new Set<string>();
+  for (const t of turns.filter((t) => !t.error)) {
+    messages.push({ role: t.role, content: content(t) + (t.snippet ? `\n\n[Sent as the custom message "${t.snippet}"]` : "") });
+    if (t.snippet) used.add(t.snippet);
+  }
+  const texts = [...used].map((name) => customMessages.find((m) => m.name === name)).filter((m): m is CustomMessage => !!m);
+  if (texts.length) {
+    messages.push({ role: "user", content: `The custom messages used above, in full:\n\n${texts.map((m) => `${m.name}:\n${m.text}`).join("\n\n")}` });
+  }
+  return messages;
 }
 
 /** draft.json's text → the draft; throws on a bad shape. */
