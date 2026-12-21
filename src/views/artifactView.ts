@@ -35,11 +35,7 @@ export const ARTIFACT_VIEW = "artifacts-artifact";
 const MAX_FILE_CHARS = 200_000;
 
 type Mode = "page" | "changes" | "compare";
-const MODES: Array<[Mode, string]> = [
-  ["page", "Page"],
-  ["changes", "Changes"],
-  ["compare", "Before / after"],
-];
+type DiffMode = Extract<Mode, "changes" | "compare">;
 
 /** The chat panel's default size in px, before it is dragged. */
 const CHAT_SIZE_DEFAULT = 320;
@@ -64,6 +60,8 @@ export function frame(parent: HTMLElement, html: string, storage?: PageState): H
 export class ArtifactView extends ItemView {
   /** Shared by every artifact view and kept when switching artifacts. */
   static mode: Mode = "page";
+  /** The diff view the ± button returns to from the page view. */
+  static diffMode: DiffMode = "changes";
   static zoom = 1;
   static chatOpen = false;
   /** The chat panel's width (wide layout) or height (narrow), in px. */
@@ -162,6 +160,8 @@ export class ArtifactView extends ItemView {
 
   async onOpen() {
     this.contentEl.addClass("artifacts-view");
+    // the plugin toolbar replaces Obsidian's view header: the ⋮ menu moves into it
+    this.containerEl.addClass("artifacts-leaf");
     this.toolbar = this.contentEl.createDiv("artifacts-toolbar");
     this.body = this.contentEl.createDiv("artifacts-body");
     this.stage = this.body.createDiv("artifacts-stage");
@@ -433,8 +433,10 @@ export class ArtifactView extends ItemView {
       return b;
     };
 
+    bar.createSpan({ cls: "artifacts-title", text: meta.name });
+
     const head = headOf(meta.versions, meta.head);
-    const select = bar.createEl("select", { cls: "dropdown" });
+    const select = bar.createEl("select", { cls: "dropdown artifacts-version", attr: { "aria-label": "Version" } });
     const draft = this.draft;
     if (draft) select.createEl("option", { value: "draft", text: `Draft · from v${draft.base} · step ${draft.steps}` });
     for (const v of [...meta.versions].reverse()) {
@@ -457,19 +459,36 @@ export class ArtifactView extends ItemView {
     icon("download", "Import as a new version", () => void this.plugin.importArtifact(meta.path, picked?.version)).disabled = picked === null;
 
     const hasBase = (draft && this.viewingDraft) || (current ? baseOf(meta.versions, current) !== null : false);
-    const modes = bar.createDiv("artifacts-segmented");
-    for (const [mode, label] of MODES) {
-      const button = modes.createEl("button", { text: label });
-      button.toggleClass("is-active", ArtifactView.mode === mode);
-      if (mode !== "page" && !hasBase) {
-        button.disabled = true;
-        button.title = "First version";
-      }
-      button.addEventListener("click", () => {
-        ArtifactView.mode = mode;
-        this.renderToolbar();
-        void this.renderStage();
-      });
+    const modes = bar.createDiv("artifacts-segmented artifacts-view-modes");
+    const modeButton = (name: string, tip: string, active: boolean, onClick: () => void) => {
+      const b = modes.createEl("button", { cls: "clickable-icon", attr: { "aria-label": tip } });
+      setIcon(b, name);
+      b.toggleClass("is-active", active);
+      b.title = tip;
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    const setMode = (mode: Mode) => {
+      ArtifactView.mode = mode;
+      if (mode !== "page") ArtifactView.diffMode = mode;
+      this.renderToolbar();
+      void this.renderStage();
+    };
+    modeButton("file", "Page", ArtifactView.mode === "page", () => setMode("page"));
+    // from the page, the diff icon returns to the diff view last used; on a diff, it flips code ↔ pages
+    const diff = modeButton(
+      "diff",
+      ArtifactView.mode === "page"
+        ? `Changes: ${ArtifactView.diffMode === "changes" ? "code diff" : "before / after"}`
+        : ArtifactView.mode === "changes"
+          ? "Before / after (pages)"
+          : "Changes (code diff)",
+      ArtifactView.mode !== "page",
+      () => setMode(ArtifactView.mode === "page" ? ArtifactView.diffMode : ArtifactView.mode === "changes" ? "compare" : "changes"),
+    );
+    if (!hasBase) {
+      diff.disabled = true;
+      diff.title = "First version";
     }
 
     // the diff is text, so zoom only shows for the framed modes
@@ -505,6 +524,24 @@ export class ArtifactView extends ItemView {
         void require("electron").shell.openPath(full);
       });
     }
+    // the ⋮ menu of the hidden view header: own items first so it is never empty,
+    // then whatever other plugins add to the leaf menu
+    const more = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "More options" } });
+    setIcon(more, "more-vertical");
+    more.addEventListener("click", (event) => {
+      const menu = new Menu();
+      menu.addItem((item) => item.setTitle("Close tab").setIcon("x").onClick(() => this.leaf.detach()));
+      menu.addItem((item) =>
+        item.setTitle("Split right").setIcon("columns-3").onClick(async () => {
+          const leaf = this.app.workspace.getLeaf("split");
+          await leaf.setViewState(this.leaf.getViewState());
+          await this.app.workspace.revealLeaf(leaf);
+        }),
+      );
+      menu.addSeparator();
+      this.app.workspace.trigger("leaf-menu", this.leaf, menu);
+      menu.showAtMouseEvent(event);
+    });
   }
 
   private async renderStage() {

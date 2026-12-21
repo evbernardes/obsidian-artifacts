@@ -86,12 +86,17 @@
 
 /* Artifact view */
 .artifacts-view { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; container-type: inline-size; }
+/* the plugin toolbar replaces the view header */
+.artifacts-leaf .view-header { display: none; }
 .artifacts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--background-modifier-border); }
-.artifacts-toolbar select { max-width: 260px; }
+.artifacts-title { font-weight: var(--font-semibold); font-size: var(--font-ui-small); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifacts-toolbar select.artifacts-version { max-width: 190px; }
 .artifacts-toolbar .clickable-icon.is-active { color: var(--interactive-accent); }
 .artifacts-toolbar .clickable-icon:disabled { opacity: 0.4; cursor: default; }
 .artifacts-segmented { display: flex; gap: 2px; padding: 2px; background: var(--background-secondary); border-radius: var(--radius-m); }
 .artifacts-segmented button:disabled { opacity: 0.4; cursor: default; }
+.artifacts-view-modes button { display: inline-flex; align-items: center; padding: 2px 7px; box-shadow: none; }
+.artifacts-view-modes button svg { width: 15px; height: 15px; }
 .artifacts-zoom { display: flex; align-items: center; gap: 4px; margin-left: 8px; }
 .artifacts-zoom button { background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); padding: 0 6px; }
 .artifacts-zoom button:not(:disabled):hover { color: var(--text-normal); background: var(--background-modifier-hover); }
