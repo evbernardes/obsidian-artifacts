@@ -7,6 +7,7 @@ import {
   missingFields,
   parseTemplate,
   placeholderTexts,
+  promptView,
   renderArtifactName,
   renderPrompt,
   sameValues,
@@ -144,5 +145,48 @@ describe("parseTemplate", () => {
   it("compares values", () => {
     expect(sameValues({ a: ["x"] }, { a: ["x"] })).toBe(true);
     expect(sameValues({ a: ["x"] }, { a: [] })).toBe(false);
+  });
+});
+
+describe("structured options", () => {
+  const t = load(
+    "---\nfields:\n  - key: topic\n  - key: extras\n    type: checks\n    options:\n      - name: Focus mode\n        text: Explain focus mode in depth.\n      - name: Side notes\n        text: Add side notes.\n        when: Focus mode\n      - Print\n  - key: style\n    type: select\n    options:\n      - Plain\n      - name: Fancy\n        text: Use fancy formatting.\n        when: topic\n---\nHi",
+  );
+
+  it("parses plain strings as names and mappings with text and when", () => {
+    const plain = load("---\nfields:\n  - key: a\n    type: select\n    options: [x, y]\n---\nHi {{a}}");
+    expect(plain.fields[0].options).toEqual([
+      { name: "x", text: "", when: "" },
+      { name: "y", text: "", when: "" },
+    ]);
+    expect(t.fields[1].options).toEqual([
+      { name: "Focus mode", text: "Explain focus mode in depth.", when: "" },
+      { name: "Side notes", text: "Add side notes.", when: "Focus mode" },
+      { name: "Print", text: "", when: "" },
+    ]);
+    expect(defaultValues(t).style).toBe("Plain");
+  });
+
+  it("refuses a when that names no option of the field or another field's key", () => {
+    expect(() => load("---\nfields:\n  - key: a\n    type: checks\n    options:\n      - name: x\n        when: Nope\n---\nHi")).toThrow(/when/);
+    expect(() => load("---\nfields:\n  - key: a\n    type: checks\n    options:\n      - name: x\n        when: a\n---\nHi")).toThrow(/when/);
+  });
+
+  it("lists key_texts for checked options with text, dropping options whose when fails", () => {
+    const on = promptView(t, { topic: "", extras: ["Focus mode", "Side notes", "Print"], style: "Plain" }, [], "d");
+    expect(on.extras).toEqual(["Focus mode", "Side notes", "Print"]);
+    expect(on.extras_texts).toEqual(["Explain focus mode in depth.", "Add side notes."]);
+    const off = promptView(t, { topic: "", extras: ["Side notes", "Print"], style: "Plain" }, [], "d");
+    expect(off.extras).toEqual(["Print"]);
+    expect(off.extras_texts).toEqual([]);
+  });
+
+  it("gives a select its key_text, and treats a selected option whose when fails as unselected", () => {
+    const on = promptView(t, { topic: "Knots", extras: [], style: "Fancy" }, [], "d");
+    expect(on.style).toBe("Fancy");
+    expect(on.style_text).toBe("Use fancy formatting.");
+    const off = promptView(t, { topic: "", extras: [], style: "Fancy" }, [], "d");
+    expect(off.style).toBe("");
+    expect(off.style_text).toBe("");
   });
 });

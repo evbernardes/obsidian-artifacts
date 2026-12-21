@@ -209,7 +209,7 @@ export class TemplateEditorModal extends Modal {
     if (type === "file") {
       this.input(grid, "Characters kept", text(field.max), (v) => set(field, "max", /^\d+$/.test(v) ? Number(v) : v), "200000");
     } else {
-      if (type === "select" || type === "checks") this.textarea(grid, "Options", text(field.options), (v) => set(field, "options", lines(v)), "One per line");
+      if (type === "select" || type === "checks") this.textarea(grid, "Options", (Array.isArray(field.options) ? field.options : []).map((o) => (typeof o === "object" && o !== null ? String((o as Record<string, unknown>).name ?? "") : String(o))).join("\n"), (v) => set(field, "options", lines(v)), "One per line");
       if (type === "checks" || type === "lines") this.textarea(grid, "Default", text(field.default), (v) => set(field, "default", lines(v)), "One per line");
       else this.textarea(grid, "Default", text(field.default), (v) => set(field, "default", v));
     }

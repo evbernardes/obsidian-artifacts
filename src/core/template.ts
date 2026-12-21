@@ -8,6 +8,15 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 /** Characters of a file kept in the prompt unless the field sets max. */
 export const DEFAULT_FILE_MAX = 200000;
 
+/** A choice of a `select` or `checks` field: a plain name, or a mapping with prompt text and a condition. */
+export interface TemplateOption {
+  name: string;
+  /** Prompt text contributed when the option is selected or checked. */
+  text: string;
+  /** Another option of this field or another field's key; the option counts only while it holds. */
+  when: string;
+}
+
 export interface TemplateField {
   key: string;
   label: string;
@@ -15,7 +24,7 @@ export interface TemplateField {
   tab: string;
   hint: string;
   default: string | string[];
-  options: string[];
+  options: TemplateOption[];
   required: boolean;
   /** file fields: characters kept. */
   max: number;
@@ -76,6 +85,19 @@ function asStrings(value: unknown): string[] {
   return [asString(value)];
 }
 
+/** Options as written: plain names, or mappings with name, text and when. */
+function asOptions(value: unknown): TemplateOption[] {
+  if (value === undefined || value === null || value === "") return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list.map((entry) => {
+    if (typeof entry === "object" && entry !== null) {
+      const o = entry as Record<string, unknown>;
+      return { name: asString(o.name), text: asString(o.text), when: asString(o.when) };
+    }
+    return { name: asString(entry), text: "", when: "" };
+  });
+}
+
 /** A template from its frontmatter and body; throws TemplateError listing every problem. */
 export function parseTemplate(path: string, frontmatter: Record<string, unknown>, body: string): ArtifactTemplate {
   const problems: string[] = [];
@@ -104,7 +126,7 @@ export function parseTemplate(path: string, frontmatter: Record<string, unknown>
 
     if (!FIELD_TYPES.includes(type)) problems.push(`${where}: type must be one of ${FIELD_TYPES.join(", ")}`);
 
-    const options = asStrings(f.options);
+    const options = asOptions(f.options);
     if ((type === "select" || type === "checks") && options.length === 0) problems.push(`${where}: needs options`);
 
     const tab = asString(f.tab) || tabs[0] || "Main";
@@ -115,13 +137,22 @@ export function parseTemplate(path: string, frontmatter: Record<string, unknown>
     else if (type === "lines") def = asStrings(f.default).join("\n");
     else if (type === "file") def = "";
     else def = asString(f.default);
-    if (type === "select" && def === "" && options.length) def = options[0];
+    if (type === "select" && def === "" && options.length) def = options[0].name;
 
     const max = f.max === undefined ? DEFAULT_FILE_MAX : Number(f.max);
     if (type === "file" && !(Number.isInteger(max) && max > 0)) problems.push(`${where}: max must be a whole number above 0`);
 
     const required = f.required === true;
     fields.push({ key, label: asString(f.label) || key, type, tab, hint: asString(f.hint), default: def, options, required, max });
+  }
+
+  for (const f of fields) {
+    for (const o of f.options) {
+      if (!o.when) continue;
+      const sibling = f.options.some((x) => x.name === o.when);
+      const other = fields.some((x) => x !== f && x.key === o.when);
+      if (!sibling && !other) problems.push(`field "${f.key}": option "${o.name}": when must name an option of the field or another field's key`);
+    }
   }
 
   for (const f of fields.filter((x) => x.type === "file")) {
@@ -179,7 +210,21 @@ export function placeholderTexts(files: FileTexts): FileTexts {
   return out;
 }
 
-/** The Mustache view: lines and checks become lists, a file its text plus key_name, key_cut and key_length. */
+/** Whether an option's when condition holds: a sibling option checked, or another field filled. */
+function optionActive(template: ArtifactTemplate, field: TemplateField, option: TemplateOption, values: FormValues): boolean {
+  if (!option.when) return true;
+  const sibling = field.options.find((o) => o.name === option.when);
+  if (sibling) {
+    const value = values[field.key] ?? field.default;
+    return field.type === "select" ? asString(value).trim() === sibling.name : asStrings(value).includes(sibling.name);
+  }
+  const other = template.fields.find((f) => f.key === option.when);
+  if (!other) return true;
+  const value = values[other.key] ?? other.default;
+  return Array.isArray(value) ? value.length > 0 : asString(value).trim() !== "";
+}
+
+/** The Mustache view: lines and checks become lists, a chosen option with text adds key_text or key_texts, a file its text plus key_name, key_cut and key_length. */
 export function promptView(template: ArtifactTemplate, values: FormValues, custom: CustomRow[], today: string, files: FileTexts = {}): Record<string, unknown> {
   const view: Record<string, unknown> = { today };
   for (const f of template.fields) {
@@ -193,7 +238,18 @@ export function promptView(template: ArtifactTemplate, values: FormValues, custo
     } else if (f.type === "lines") {
       view[f.key] = asString(value).split("\n").map((x) => x.trim()).filter(Boolean);
     } else if (f.type === "checks") {
-      view[f.key] = asStrings(value);
+      const checked = asStrings(value).filter((name) => {
+        const option = f.options.find((o) => o.name === name);
+        return !option || optionActive(template, f, option, values);
+      });
+      view[f.key] = checked;
+      view[f.key + "_texts"] = checked.map((name) => f.options.find((o) => o.name === name)?.text ?? "").filter((t) => t);
+    } else if (f.type === "select") {
+      const name = asString(value).trim();
+      const option = f.options.find((o) => o.name === name);
+      const active = !option || optionActive(template, f, option, values);
+      view[f.key] = active ? name : "";
+      view[f.key + "_text"] = active && option ? option.text : "";
     } else {
       view[f.key] = asString(value).trim();
     }

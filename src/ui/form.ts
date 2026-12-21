@@ -260,8 +260,8 @@ export class TemplateFormModal extends Modal {
       });
     } else if (field.type === "select") {
       const control = wrap.createEl("select", { cls: "dropdown" });
-      for (const option of field.options) control.createEl("option", { text: option, value: option });
-      control.value = String(values[field.key] ?? field.options[0]);
+      for (const option of field.options) control.createEl("option", { text: option.name, value: option.name });
+      control.value = String(values[field.key] ?? field.options[0]?.name ?? "");
       control.addEventListener("change", () => {
         values[field.key] = control.value;
         this.changed();
@@ -271,13 +271,13 @@ export class TemplateFormModal extends Modal {
       for (const option of field.options) {
         const row = grid.createEl("label", { cls: "artifacts-check" });
         const box = row.createEl("input", { type: "checkbox" });
-        row.createSpan({ text: option });
-        box.checked = (values[field.key] as string[] | undefined)?.includes(option) ?? false;
+        row.createSpan({ text: option.name });
+        box.checked = (values[field.key] as string[] | undefined)?.includes(option.name) ?? false;
         box.addEventListener("change", () => {
           const selected = new Set((values[field.key] as string[] | undefined) ?? []);
-          if (box.checked) selected.add(option);
-          else selected.delete(option);
-          values[field.key] = field.options.filter((o) => selected.has(o));
+          if (box.checked) selected.add(option.name);
+          else selected.delete(option.name);
+          values[field.key] = field.options.filter((o) => selected.has(o.name)).map((o) => o.name);
           this.changed();
         });
       }

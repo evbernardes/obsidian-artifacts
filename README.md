@@ -92,13 +92,15 @@ Themes:
 | `tab` | Tab the field sits in; defaults to the first |
 | `hint` | Placeholder and tooltip |
 | `default` | Starting value; a list for `checks` |
-| `options` | Choices for `select` and `checks` |
+| `options` | Choices for `select` and `checks`, as plain names or mappings with `name`, `text` and `when` |
 | `required` | Generate refuses while it is empty |
 | `max` | Characters kept from a `file`, 200,000 by default |
 
 A `file` field takes a PDF, Markdown, text, TeX or HTML file from the computer or the vault, picked or dropped on the field, and puts its text in the prompt as `{{key}}`. It also gives `{{key_name}}`, `{{key_length}}` and `{{key_cut}}`, true when the text was cut to `max`. The artifact's note keeps the prompt with a placeholder instead of the text. A scanned PDF has no text to read.
 
 `lines` and `checks` become lists: loop over them with `{{#key}}…{{/key}}`, and test them with `{{#key.length}}`. A text field works as a condition too: `{{#goal}}…{{/goal}}` shows only when it is filled.
+
+An option can be a mapping with `name`, `text` and `when` instead of a plain name. The `text` joins the prompt when the option is chosen: `{{#key_texts}}…{{/key_texts}}` lists the texts of a `checks` field and `{{key_text}}` gives the one of a `select`. The `when` names an option of the same field or another field's key, and the option counts only while that option is checked or that field is filled.
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
