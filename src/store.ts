@@ -131,6 +131,7 @@ export class Store {
       path: file.path,
       folder: file.parent?.path ?? "",
       name: file.basename,
+      group: fm.group ? String(fm.group) : undefined,
       template: String(fm.template ?? ""),
       source: String(fm.source ?? ""),
       created: String(fm.created ?? ""),
@@ -161,6 +162,16 @@ export class Store {
     await this.app.fileManager.processFrontMatter(note, (fm) => {
       if (on) fm.shared = true;
       else delete fm.shared;
+    });
+  }
+
+  /** Moves the artifact to a folder of the side pane, or back to the root with null. */
+  async setGroup(meta: ArtifactMeta, group: string | null): Promise<void> {
+    const note = this.app.vault.getFileByPath(meta.path);
+    if (!note) throw new Error(`${meta.path} is missing`);
+    await this.app.fileManager.processFrontMatter(note, (fm) => {
+      if (group) fm.group = group;
+      else delete fm.group;
     });
   }
 

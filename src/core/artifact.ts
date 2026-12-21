@@ -19,6 +19,8 @@ export interface ArtifactMeta {
   path: string;
   folder: string;
   name: string;
+  /** The folder the side pane groups the artifact under, "a/b" for nested; absent means the root. */
+  group?: string;
   template: string;
   source: string;
   created: string;

@@ -15,6 +15,8 @@ export interface ArtifactsSettings {
   generationPrompt: string;
   chatPrompt: string;
   customMessages: CustomMessage[];
+  /** The folders of the side pane's directory view, "a/b" for nested; kept even while empty. */
+  groups: string[];
 }
 
 export const DEFAULT_GENERATION_PROMPT = `You build single-file web pages that open in a sandboxed frame inside Obsidian.
@@ -59,6 +61,7 @@ export const DEFAULT_SETTINGS: ArtifactsSettings = {
   generationPrompt: DEFAULT_GENERATION_PROMPT,
   chatPrompt: DEFAULT_CHAT_PROMPT,
   customMessages: [],
+  groups: [],
 };
 
 export function newConnection(): Connection {
