@@ -53,6 +53,7 @@ export function frame(parent: HTMLElement, html: string, storage?: PageState): H
   el.setAttribute("allow", "clipboard-write");
   // the frame's prefers-color-scheme follows this, not the OS setting
   el.style.colorScheme = isDark(parent) ? "dark" : "light";
+  el.style.zoom = String(ArtifactView.zoom);
   el.srcdoc = frameHtml(html, { storage });
   return el;
 }
@@ -60,6 +61,7 @@ export function frame(parent: HTMLElement, html: string, storage?: PageState): H
 export class ArtifactView extends ItemView {
   /** Shared by every artifact view and kept when switching artifacts. */
   static mode: Mode = "page";
+  static zoom = 1;
   static chatOpen = false;
   static connectionId = "";
 
@@ -372,6 +374,23 @@ export class ArtifactView extends ItemView {
         this.renderToolbar();
         void this.renderStage();
       });
+    }
+
+    // the diff is text, so zoom only shows for the framed modes
+    if (!hasBase || ArtifactView.mode !== "changes") {
+      const zoom = bar.createDiv("artifacts-zoom");
+      const step = (delta: number) => {
+        ArtifactView.zoom = Math.min(2, Math.max(0.5, Math.round((ArtifactView.zoom + delta) * 10) / 10));
+        this.renderToolbar();
+        void this.renderStage();
+      };
+      const minus = zoom.createEl("button", { text: "−", attr: { "aria-label": "Zoom out" } });
+      minus.disabled = ArtifactView.zoom <= 0.5;
+      minus.addEventListener("click", () => step(-0.1));
+      zoom.createSpan({ text: `${Math.round(ArtifactView.zoom * 100)}%` });
+      const plus = zoom.createEl("button", { text: "+", attr: { "aria-label": "Zoom in" } });
+      plus.disabled = ArtifactView.zoom >= 2;
+      plus.addEventListener("click", () => step(0.1));
     }
 
     bar.createDiv("artifacts-spacer");
