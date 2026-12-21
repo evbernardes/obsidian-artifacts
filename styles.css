@@ -13,6 +13,9 @@
 .artifacts-tabs button.artifacts-tab, .artifacts-segmented button { background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); }
 .artifacts-tabs button.artifacts-tab:hover, .artifacts-segmented button:not(:disabled):hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .artifacts-tabs button.artifacts-tab.is-active, .artifacts-segmented button.is-active { color: var(--text-on-accent); background: var(--interactive-accent); }
+.artifacts-tabs button.artifacts-tab .artifacts-tab-icon { display: none; margin-left: 4px; vertical-align: middle; }
+.artifacts-tabs button.artifacts-tab:hover .artifacts-tab-icon, .artifacts-tabs button.artifacts-tab.is-active .artifacts-tab-icon { display: inline-flex; }
+.artifacts-tabs button.artifacts-tab .artifacts-tab-icon svg { width: 12px; height: 12px; }
 .artifacts-footer button.is-active { color: var(--text-accent); border: 1px solid var(--interactive-accent); }
 .artifacts-panels { overflow: auto; flex: 1; padding: 12px 2px; min-height: 200px; }
 .artifacts-panels.is-hidden { display: none; }

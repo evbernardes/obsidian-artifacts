@@ -28,7 +28,7 @@ Click an artifact to open it. Its pencil button, also in the artifact's toolbar,
 
 In **Templates**, click a template to edit it. Each one also has buttons for a new artifact, a duplicate and deletion, and **New template** starts from a copy of the default one.
 
-The editor has the template's details, its fields and its prompt. **Open note** opens the Markdown note instead, and saving from the editor rewrites the frontmatter, dropping YAML comments.
+The editor has the template's details, its fields and its prompt. **Fields** shows one tab per form tab: **+ Tab** adds one, each tab carries rename and remove buttons, **+ Field** adds a field to it, and a field's move button sends it to another tab. **Open note** opens the Markdown note instead, and saving from the editor rewrites the frontmatter, dropping YAML comments.
 
 ## Connections
 
