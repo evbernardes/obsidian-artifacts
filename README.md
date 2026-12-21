@@ -100,7 +100,7 @@ A `file` field takes a PDF, Markdown, text, TeX or HTML file from the computer o
 
 `lines` and `checks` become lists: loop over them with `{{#key}}…{{/key}}`, and test them with `{{#key.length}}`. A text field works as a condition too: `{{#goal}}…{{/goal}}` shows only when it is filled.
 
-An option can be a mapping with `name`, `text` and `when` instead of a plain name. The `text` joins the prompt when the option is chosen: `{{#key_texts}}…{{/key_texts}}` lists the texts of a `checks` field and `{{key_text}}` gives the one of a `select`. The `when` names an option of the same field or another field's key, and the option counts only while that option is checked or that field is filled.
+An option can be a mapping with `name`, `text` and `when` instead of a plain name. The `text` joins the prompt when the option is chosen: `{{#key_texts}}…{{/key_texts}}` lists the texts of a `checks` field and `{{key_text}}` gives the one of a `select`. The `when` names an option of the same field or another field's key, and the option counts only while that option is checked or that field is filled. In the form, an option appears only while its `when` holds, and turning the condition off clears what was chosen.
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 

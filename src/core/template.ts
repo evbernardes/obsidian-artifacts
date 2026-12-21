@@ -211,7 +211,7 @@ export function placeholderTexts(files: FileTexts): FileTexts {
 }
 
 /** Whether an option's when condition holds: a sibling option checked, or another field filled. */
-function optionActive(template: ArtifactTemplate, field: TemplateField, option: TemplateOption, values: FormValues): boolean {
+export function optionActive(template: ArtifactTemplate, field: TemplateField, option: TemplateOption, values: FormValues): boolean {
   if (!option.when) return true;
   const sibling = field.options.find((o) => o.name === option.when);
   if (sibling) {

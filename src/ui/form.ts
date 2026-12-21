@@ -8,6 +8,7 @@ import {
   type FileTexts,
   type FormValues,
   missingFields,
+  optionActive,
   placeholderTexts,
   renderArtifactName,
   renderPrompt,
@@ -51,6 +52,8 @@ export class TemplateFormModal extends Modal {
   private resetButton!: HTMLButtonElement;
   private promptToggle!: HTMLButtonElement;
   private customList!: HTMLElement;
+  /** Re-evaluated on every changed(): option visibility and the values of hidden options. */
+  private optionRefreshers: (() => boolean)[] = [];
 
   /** state is kept by the caller, so reopening the form shows what was typed. */
   constructor(app: App, private template: ArtifactTemplate, private state: FormState) {
@@ -90,6 +93,7 @@ export class TemplateFormModal extends Modal {
     const { contentEl, template } = this;
     contentEl.empty();
     contentEl.addClass("artifacts-form");
+    this.optionRefreshers = [];
 
     const tabBar = contentEl.createDiv("artifacts-tabs");
     if (template.tabs.length < 2) tabBar.hide();
@@ -163,6 +167,12 @@ export class TemplateFormModal extends Modal {
   }
 
   private changed() {
+    // clearing a hidden option can hide further options, so repeat until the values stop changing
+    for (let pass = 0; pass < this.template.fields.length + 1; pass++) {
+      let pruned = false;
+      for (const refresh of this.optionRefreshers) pruned = refresh() || pruned;
+      if (!pruned) break;
+    }
     const pristine = sameValues(this.state.values, defaultValues(this.template)) && this.state.custom.length === 0;
     this.resetButton.disabled = pristine;
     if (this.state.showPrompt) this.promptEl.value = this.prompt(false);
@@ -260,15 +270,24 @@ export class TemplateFormModal extends Modal {
       });
     } else if (field.type === "select") {
       const control = wrap.createEl("select", { cls: "dropdown" });
-      for (const option of field.options) control.createEl("option", { text: option.name, value: option.name });
+      const rows = field.options.map((option) => ({ option, el: control.createEl("option", { text: option.name, value: option.name }) }));
       control.value = String(values[field.key] ?? field.options[0]?.name ?? "");
       control.addEventListener("change", () => {
         values[field.key] = control.value;
         this.changed();
       });
+      this.optionRefreshers.push(() => {
+        for (const { option, el } of rows) el.hidden = !optionActive(this.template, field, option, this.state.values);
+        const selected = rows.find((r) => r.option.name === String(values[field.key] ?? ""));
+        if (!selected?.el.hidden) return false;
+        const first = rows.find((r) => !r.el.hidden);
+        values[field.key] = first ? first.option.name : "";
+        control.value = String(values[field.key]);
+        return true;
+      });
     } else if (field.type === "checks") {
       const grid = wrap.createDiv("artifacts-check-grid");
-      for (const option of field.options) {
+      const rows = field.options.map((option) => {
         const row = grid.createEl("label", { cls: "artifacts-check" });
         const box = row.createEl("input", { type: "checkbox" });
         row.createSpan({ text: option.name });
@@ -280,7 +299,22 @@ export class TemplateFormModal extends Modal {
           values[field.key] = field.options.filter((o) => selected.has(o.name)).map((o) => o.name);
           this.changed();
         });
-      }
+        return { option, row, box };
+      });
+      this.optionRefreshers.push(() => {
+        let pruned = false;
+        for (const { option, row, box } of rows) {
+          const active = optionActive(this.template, field, option, this.state.values);
+          if (active) row.show();
+          else row.hide();
+          if (!active && box.checked) {
+            box.checked = false;
+            values[field.key] = ((values[field.key] as string[] | undefined) ?? []).filter((n) => n !== option.name);
+            pruned = true;
+          }
+        }
+        return pruned;
+      });
     }
   }
 
