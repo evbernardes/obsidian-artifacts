@@ -1,5 +1,5 @@
 import { Notice, Platform, Plugin, TFile } from "obsidian";
-import type { ArtifactMeta } from "./core/artifact";
+import { type ArtifactMeta, headOf } from "./core/artifact";
 import type { Connection, Http } from "./core/connection";
 import { migrateSettings } from "./core/migrate";
 import type { ArtifactTemplate } from "./core/template";
@@ -143,10 +143,10 @@ export default class ArtifactsPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
   }
 
-  async openArtifact(path: string, chat = false) {
+  async openArtifact(path: string, chat = false, version = 0) {
     const existing = this.app.workspace.getLeavesOfType(ARTIFACT_VIEW).find((l) => (l.view as ArtifactView).getState().path === path);
     const leaf = existing ?? this.app.workspace.getLeaf("tab");
-    await leaf.setViewState({ type: ARTIFACT_VIEW, active: true, state: { path, chat } });
+    await leaf.setViewState({ type: ARTIFACT_VIEW, active: true, state: { path, chat, version } });
     await this.app.workspace.revealLeaf(leaf);
   }
 
@@ -218,10 +218,22 @@ export default class ArtifactsPlugin extends Plugin {
     }
   }
 
-  async importArtifact() {
-    const result = await new ImportModal(this).ask();
+  async importArtifact(target = "", base?: number) {
+    const result = await new ImportModal(this, target).ask();
     if (!result) return;
     try {
+      if (result.target) {
+        const meta = this.store.getArtifact(result.target);
+        if (!meta) throw new Error("the artifact was deleted");
+        const from = base ?? headOf(meta.versions, meta.head)?.version;
+        const version = await this.store.addVersion(meta, result.html, {
+          request: `Imported from ${result.source}`,
+          ...(from !== undefined ? { base: from } : {}),
+        });
+        this.versionAdded(meta.path, version.version);
+        await this.openArtifact(meta.path, false, version.version);
+        return;
+      }
       const note = await this.store.createArtifact({
         name: result.name,
         template: "",

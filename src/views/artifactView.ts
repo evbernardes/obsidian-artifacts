@@ -356,6 +356,7 @@ export class ArtifactView extends ItemView {
     const picked = this.viewingDraft ? null : current;
     icon("pin", "Set as head", () => void this.setHead(meta), picked !== null && picked.version === head?.version).disabled = picked === null;
     icon("trash-2", "Delete version", () => void this.deleteVersion(meta)).disabled = picked === null || meta.versions.length < 2;
+    icon("download", "Import as a new version", () => void this.plugin.importArtifact(meta.path, picked?.version)).disabled = picked === null;
 
     const hasBase = (draft && this.viewingDraft) || (current ? baseOf(meta.versions, current) !== null : false);
     const modes = bar.createDiv("artifacts-segmented");

@@ -8,6 +8,8 @@ export interface ImportResult {
   name: string;
   source: string;
   html: string;
+  /** Add as a new version of this artifact's note, instead of creating a new artifact. */
+  target?: string;
 }
 
 /** claude.ai pages load the artifact through the signed-in app, so they can't be fetched. */
@@ -31,7 +33,7 @@ export class ImportModal extends Modal {
   private html = "";
   private fileName = "";
 
-  constructor(private plugin: ArtifactsPlugin) {
+  constructor(private plugin: ArtifactsPlugin, private target = "") {
     super(plugin.app);
   }
 
@@ -149,16 +151,32 @@ export class ImportModal extends Modal {
       t.onChange((v) => (this.name = v));
     });
 
+    new Setting(contentEl).setName("Add as a new version of").addDropdown((d) => {
+      d.addOption("", "New artifact");
+      for (const a of this.plugin.store.listArtifacts()) d.addOption(a.path, a.name);
+      d.setValue(this.target).onChange((v) => {
+        this.target = v;
+        nameInput.disabled = !!v;
+        importButton.setText(v ? "Add version" : "Import");
+      });
+      nameInput.disabled = !!this.target;
+    });
+
     const footer = contentEl.createDiv("artifacts-footer");
     footer.createDiv("artifacts-spacer");
     footer.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.finish(null));
-    importButton = footer.createEl("button", { cls: "mod-cta", text: "Import" });
+    importButton = footer.createEl("button", { cls: "mod-cta", text: this.target ? "Add version" : "Import" });
     importButton.addEventListener("click", () => {
       if (!/<[a-z!]/i.test(this.html)) {
         fail("This is not HTML");
         return;
       }
-      this.finish({ name: this.name.trim() || titleOf(this.html) || "Imported", source: this.source || (this.fileName ? `file ${this.fileName}` : "pasted"), html: this.html });
+      this.finish({
+        name: this.name.trim() || titleOf(this.html) || "Imported",
+        source: this.source || (this.fileName ? `file ${this.fileName}` : "pasted"),
+        html: this.html,
+        ...(this.target ? { target: this.target } : {}),
+      });
     });
     update();
   }

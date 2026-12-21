@@ -21,10 +21,10 @@ The ribbon icon opens the Artifacts pane. A toggle at the top switches between *
 | Artifacts action | Does |
 | --- | --- |
 | New | Pick a template, fill its form, generate |
-| Import | Paste HTML, pick or drop a file, or fetch a URL |
+| Import | Paste HTML, pick or drop a file, or fetch a URL, as a new artifact or a new version of an existing one |
 | Chat | Open the chat of the artifact viewed last |
 
-Click an artifact to open it. Its pencil button, also in the artifact's toolbar, renames its note and folder. Its trash button deletes it with all its versions, after asking.
+Click an artifact to open it. Its pencil button, also in the artifact's toolbar, renames its note and folder. Its trash button deletes it with all its versions, after asking. The toolbar's download button imports a page as a new version of the artifact, based on the version shown.
 
 In **Templates**, click a template to edit it. Each one also has buttons for a new artifact, a duplicate and deletion, and **New template** starts from a copy of the default one.
 
