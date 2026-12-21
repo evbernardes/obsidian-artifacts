@@ -18,6 +18,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   display() {
     const { containerEl, plugin } = this;
     const settings = plugin.settings;
+    const scroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass("artifacts-settings");
     const save = () => void plugin.saveSettings();
@@ -69,6 +70,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Instructions").setHeading();
     this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
     this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
+    containerEl.scrollTop = scroll;
   }
 
   private sharing(el: HTMLElement, sharing: Sharing) {
