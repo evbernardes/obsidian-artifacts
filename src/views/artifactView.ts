@@ -17,7 +17,7 @@ import { type ArtifactMeta, type ArtifactVersion, baseOf, headOf, nextVersion } 
 import { buildSummaryMessages, type Attachment, type Draft, type Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { type Connection, setEffort } from "../core/connection";
-import { frameHtml } from "../core/html";
+import { frameHtml, ZOOM_MESSAGE } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import { clipText } from "../core/template";
 import { chatMessages, type Job } from "../jobs";
@@ -106,6 +106,12 @@ export class ArtifactView extends ItemView {
   private dark = false;
   private resetButton: HTMLButtonElement | null = null;
   private frames: HTMLIFrameElement[] = [];
+  /** The zoom control's parts, to update them without rebuilding the toolbar. */
+  private zoomMinus: HTMLButtonElement | null = null;
+  private zoomLabel: HTMLElement | null = null;
+  private zoomPlus: HTMLButtonElement | null = null;
+  /** Wheel delta not yet large enough for a zoom step, so trackpads zoom smoothly. */
+  private zoomDelta = 0;
   /** What the shown artifact's pages saved, and its pending write to state.json. */
   private pageState: { path: string; items: PageState; save: Debouncer<[], void> } | null = null;
 
@@ -183,6 +189,19 @@ export class ArtifactView extends ItemView {
     this.registerEvent(this.plugin.jobs.on("change", () => this.showJob()));
     this.registerInterval(window.setInterval(() => this.showJob(), 1000));
     this.registerDomEvent(window, "message", (e) => this.onFrameMessage(e));
+    // ctrl+wheel outside the frames (the compare labels, the diff) zooms the same way;
+    // over a frame the page's own script forwards it, see ZOOM_SCRIPT
+    this.registerDomEvent(
+      this.contentEl,
+      "wheel",
+      (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          this.zoomWheel(e.deltaY);
+        }
+      },
+      { capture: true, passive: false },
+    );
   }
 
   async onClose() {
@@ -222,8 +241,13 @@ export class ArtifactView extends ItemView {
   }
 
   private onFrameMessage(event: MessageEvent) {
+    if (!this.frames.some((f) => f.contentWindow === event.source)) return;
+    if (event.data?.type === ZOOM_MESSAGE) {
+      this.zoomWheel(Number(event.data.delta) || 0);
+      return;
+    }
     const state = this.pageState;
-    if (!state || !this.frames.some((f) => f.contentWindow === event.source) || event.data?.type !== STATE_MESSAGE) return;
+    if (!state || event.data?.type !== STATE_MESSAGE) return;
     const entries = Object.entries(event.data.items ?? {}).filter(([, value]) => typeof value === "string");
     const items = Object.fromEntries(entries) as PageState;
     if (stateText(items).length > MAX_STATE_CHARS) {
@@ -238,6 +262,35 @@ export class ArtifactView extends ItemView {
   /** Greyed while there is no saved state to clear. */
   private updateReset() {
     if (this.resetButton) this.resetButton.disabled = !Object.keys(this.pageState?.items ?? {}).length;
+  }
+
+  /** One zoom step: scales the frames in place, without reloading them. */
+  private stepZoom(delta: number) {
+    const next = Math.min(2, Math.max(0.5, Math.round((ArtifactView.zoom + delta) * 10) / 10));
+    if (next === ArtifactView.zoom) return;
+    ArtifactView.zoom = next;
+    this.applyZoom();
+  }
+
+  /** Ctrl+wheel: a notch (about 100) is one step, smaller deltas add up to one. */
+  private zoomWheel(delta: number) {
+    this.zoomDelta += delta;
+    const steps = Math.trunc(this.zoomDelta / 50);
+    if (!steps) return;
+    this.zoomDelta -= steps * 50;
+    this.stepZoom(steps * 0.1);
+  }
+
+  /** Scales the frames where they are and redraws the zoom control. */
+  private applyZoom() {
+    for (const f of this.frames) f.style.zoom = String(ArtifactView.zoom);
+    this.updateZoom();
+  }
+
+  private updateZoom() {
+    if (this.zoomLabel) this.zoomLabel.textContent = `${Math.round(ArtifactView.zoom * 100)}%`;
+    if (this.zoomMinus) this.zoomMinus.disabled = ArtifactView.zoom <= 0.5;
+    if (this.zoomPlus) this.zoomPlus.disabled = ArtifactView.zoom >= 2;
   }
 
   private async resetState(meta: ArtifactMeta) {
@@ -323,6 +376,7 @@ export class ArtifactView extends ItemView {
   private renderToolbar() {
     const bar = this.toolbar;
     bar.empty();
+    this.zoomMinus = this.zoomLabel = this.zoomPlus = null;
     const meta = this.meta;
     if (!meta) {
       bar.createSpan({ cls: "artifacts-muted", text: this.path ? `Loading ${this.path}…` : "No artifact" });
@@ -379,18 +433,12 @@ export class ArtifactView extends ItemView {
     // the diff is text, so zoom only shows for the framed modes
     if (!hasBase || ArtifactView.mode !== "changes") {
       const zoom = bar.createDiv("artifacts-zoom");
-      const step = (delta: number) => {
-        ArtifactView.zoom = Math.min(2, Math.max(0.5, Math.round((ArtifactView.zoom + delta) * 10) / 10));
-        this.renderToolbar();
-        void this.renderStage();
-      };
-      const minus = zoom.createEl("button", { text: "−", attr: { "aria-label": "Zoom out" } });
-      minus.disabled = ArtifactView.zoom <= 0.5;
-      minus.addEventListener("click", () => step(-0.1));
-      zoom.createSpan({ text: `${Math.round(ArtifactView.zoom * 100)}%` });
-      const plus = zoom.createEl("button", { text: "+", attr: { "aria-label": "Zoom in" } });
-      plus.disabled = ArtifactView.zoom >= 2;
-      plus.addEventListener("click", () => step(0.1));
+      this.zoomMinus = zoom.createEl("button", { text: "−", attr: { "aria-label": "Zoom out" } });
+      this.zoomMinus.addEventListener("click", () => this.stepZoom(-0.1));
+      this.zoomLabel = zoom.createSpan({ text: "" });
+      this.zoomPlus = zoom.createEl("button", { text: "+", attr: { "aria-label": "Zoom in" } });
+      this.zoomPlus.addEventListener("click", () => this.stepZoom(0.1));
+      this.updateZoom();
     }
 
     bar.createDiv("artifacts-spacer");

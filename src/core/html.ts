@@ -43,6 +43,20 @@ addEventListener("click", (event) => {
 });
 </script>`;
 
+/** The frame asks the view to zoom with this message. */
+export const ZOOM_MESSAGE = "artifacts-zoom";
+
+// A wheel over a frame belongs to the frame's document, not Obsidian's, so the page
+// forwards ctrl/meta+wheel and the view scales the frame itself, without reloading it.
+const ZOOM_SCRIPT = `<script>
+addEventListener("wheel", (event) => {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+  parent.postMessage({ type: "${ZOOM_MESSAGE}", delta: event.deltaY * unit }, "*");
+}, { passive: false });
+</script>`;
+
 // The sandboxed frame has no storage of its own: these stand in for it, and the view
 // is sent what localStorage holds so it can keep it.
 function storageScript(items: PageState): string {
@@ -80,5 +94,5 @@ export function injectFirst(html: string, script: string): string {
 /** The page as the frame shows it, with its links made to work there and, given `storage`, its storage filled. */
 export function frameHtml(html: string, options: { storage?: PageState } = {}): string {
   const page = options.storage ? injectFirst(html, storageScript(options.storage)) : html;
-  return `${page}\n${LINK_SCRIPT}`;
+  return `${page}\n${LINK_SCRIPT}\n${ZOOM_SCRIPT}`;
 }

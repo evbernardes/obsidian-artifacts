@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractHtml, frameHtml, injectFirst } from "../src/core/html";
+import { extractHtml, frameHtml, injectFirst, ZOOM_MESSAGE } from "../src/core/html";
 import { baseOf, nextVersion, readVersions, safeName, uniqueName } from "../src/core/artifact";
 import { lineDiff } from "../src/core/diff";
 
@@ -85,5 +85,14 @@ describe("frameHtml", () => {
 
   it("adds no storage script without storage", () => {
     expect(frameHtml(page)).not.toContain("localStorage");
+  });
+
+  it("forwards ctrl+wheel to the view so it can zoom the frame without reloading it", () => {
+    const framed = frameHtml(page);
+    expect(framed).toContain(`type: "${ZOOM_MESSAGE}"`);
+    expect(framed).toMatch(/addEventListener\("wheel"/);
+    expect(framed).toContain("ctrlKey");
+    expect(framed).toContain("preventDefault()");
+    expect(framed).toContain("passive: false");
   });
 });
