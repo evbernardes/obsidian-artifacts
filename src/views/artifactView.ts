@@ -13,7 +13,7 @@ import {
   type ViewStateResult,
   type WorkspaceLeaf,
 } from "obsidian";
-import { type ArtifactMeta, type ArtifactVersion, baseOf, nextVersion } from "../core/artifact";
+import { type ArtifactMeta, type ArtifactVersion, baseOf, headOf, nextVersion } from "../core/artifact";
 import { buildSummaryMessages, type Attachment, type Draft, type Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { type Connection, setEffort } from "../core/connection";
@@ -268,7 +268,7 @@ export class ArtifactView extends ItemView {
     if (!this.toolbar) return;
     this.meta = this.plugin.store.getArtifact(this.path);
     const versions = this.meta?.versions ?? [];
-    if (!versions.some((v) => v.version === this.selected)) this.selected = versions[versions.length - 1]?.version ?? 0;
+    if (!versions.some((v) => v.version === this.selected)) this.selected = headOf(versions, this.meta?.head)?.version ?? 0;
     // not in the public API: the tab title and the view header
     (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     (this as unknown as { titleEl?: HTMLElement }).titleEl?.setText(this.getDisplayText());
@@ -327,11 +327,21 @@ export class ArtifactView extends ItemView {
       return;
     }
 
+    const icon = (name: string, tip: string, onClick: () => void, active = false) => {
+      const b = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": tip } });
+      setIcon(b, name);
+      b.toggleClass("is-active", active);
+      b.addEventListener("click", onClick);
+      return b;
+    };
+
+    const head = headOf(meta.versions, meta.head);
     const select = bar.createEl("select", { cls: "dropdown" });
     const draft = this.draft;
     if (draft) select.createEl("option", { value: "draft", text: `Draft · from v${draft.base} · step ${draft.steps}` });
     for (const v of [...meta.versions].reverse()) {
-      select.createEl("option", { value: String(v.version), text: `v${v.version} · ${v.request.slice(0, 40)}` });
+      const mark = v.version === head?.version ? " · head" : "";
+      select.createEl("option", { value: String(v.version), text: `v${v.version} · ${v.request.slice(0, 40)}${mark}` });
     }
     select.value = draft && this.viewingDraft ? "draft" : String(this.selected);
     select.addEventListener("change", () => {
@@ -343,6 +353,10 @@ export class ArtifactView extends ItemView {
     });
 
     const current = this.version();
+    const picked = this.viewingDraft ? null : current;
+    icon("pin", "Set as head", () => void this.setHead(meta), picked !== null && picked.version === head?.version).disabled = picked === null;
+    icon("trash-2", "Delete version", () => void this.deleteVersion(meta)).disabled = picked === null || meta.versions.length < 2;
+
     const hasBase = (draft && this.viewingDraft) || (current ? baseOf(meta.versions, current) !== null : false);
     const modes = bar.createDiv("artifacts-segmented");
     for (const [mode, label] of MODES) {
@@ -360,13 +374,6 @@ export class ArtifactView extends ItemView {
     }
 
     bar.createDiv("artifacts-spacer");
-    const icon = (name: string, tip: string, onClick: () => void, active = false) => {
-      const b = bar.createEl("button", { cls: "clickable-icon", attr: { "aria-label": tip } });
-      setIcon(b, name);
-      b.toggleClass("is-active", active);
-      b.addEventListener("click", onClick);
-      return b;
-    };
     icon("message-square", "Chat", () => {
       ArtifactView.chatOpen = !ArtifactView.chatOpen;
       this.renderToolbar();
@@ -735,15 +742,54 @@ export class ArtifactView extends ItemView {
     clear.addEventListener("click", () => void this.clearLogs());
   }
 
+  /** Sets the selected version as the head the artifact opens at. */
+  private async setHead(meta: ArtifactMeta) {
+    const current = this.version();
+    if (!current) return;
+    try {
+      await this.plugin.store.setHead(meta, current.version);
+      this.meta = { ...meta, head: current.version };
+      this.renderToolbar();
+    } catch (error) {
+      this.plugin.notify(`Setting the head of ${meta.name} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Trashes the selected version with its file and chat log, after a confirmation. */
+  private async deleteVersion(meta: ArtifactMeta) {
+    const current = this.version();
+    if (!current || meta.versions.length < 2) return;
+    if (!(await confirm(this.app, `Delete v${current.version} of ${meta.name}?`, "Delete"))) return;
+    try {
+      const updated = await this.plugin.store.deleteVersions(meta, [current.version]);
+      this.meta = updated;
+      if (!updated.versions.some((v) => v.version === this.selected)) this.selected = headOf(updated.versions, updated.head)?.version ?? 0;
+      this.renderToolbar();
+      this.renderChat();
+      void this.renderStage();
+      void this.loadDraft();
+    } catch (error) {
+      this.plugin.notify(`Deleting v${current.version} of ${meta.name} failed: ${errorMessage(error)}`);
+    }
+  }
+
   private async commit() {
     const meta = this.meta;
     const draft = this.draft;
     if (!meta || !draft) return;
+    // a draft based on a head with later versions replaces them: the commit lands at head + 1
+    const head = headOf(meta.versions, meta.head);
+    const later = head && draft.base === head.version ? meta.versions.filter((v) => v.version > head.version) : [];
+    const number = later.length ? draft.base + 1 : nextVersion(meta.versions);
     const first = draft.turns.find((t) => t.role === "user")?.text ?? "";
-    const comment = await askText(this.app, `Commit as v${nextVersion(meta.versions)}`, first.slice(0, 80), "Commit");
+    const comment = await askText(this.app, `Commit as v${number}`, first.slice(0, 80), "Commit");
     if (comment === null) return;
+    if (later.length) {
+      const names = later.map((v) => `v${v.version}`).join(", ");
+      if (!(await confirm(this.app, `Commit from v${draft.base}? ${names} will be deleted`, "Delete and commit"))) return;
+    }
     try {
-      const { version } = await this.plugin.store.commitDraft(meta, comment);
+      const { version } = await this.plugin.store.commitDraft(meta, comment, later.map((v) => v.version));
       const job = this.plugin.jobs.byTarget(meta.path);
       if (job) await this.plugin.jobs.dismiss(job.record.id);
       this.plugin.versionAdded(meta.path, version);

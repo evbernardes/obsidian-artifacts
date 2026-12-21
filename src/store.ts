@@ -258,10 +258,11 @@ export class Store {
     return next;
   }
 
-  /** The draft's page as a new version, its chat kept beside it. */
-  async commitDraft(meta: ArtifactMeta, comment: string): Promise<ArtifactVersion> {
+  /** The draft's page as a new version, its chat kept beside it; `drop` versions are deleted first, so the commit lands after the head. */
+  async commitDraft(meta: ArtifactMeta, comment: string, drop: number[] = []): Promise<ArtifactVersion> {
     const draft = await this.readDraft(meta);
     if (!draft?.steps) throw new Error("the draft has no change to commit");
+    if (drop.length) meta = await this.deleteVersions(meta, drop);
     const replies = draft.turns.filter((t) => t.role === "assistant" && !t.error);
     const last = replies[replies.length - 1];
     const version = await this.addVersion(meta, await this.draftPage(meta, draft), {
