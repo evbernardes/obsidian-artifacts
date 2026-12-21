@@ -41,6 +41,9 @@ const MODES: Array<[Mode, string]> = [
   ["compare", "Before / after"],
 ];
 
+/** The chat panel's default size in px, before it is dragged. */
+const CHAT_SIZE_DEFAULT = 320;
+
 const SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads";
 
 function isDark(el: HTMLElement): boolean {
@@ -63,6 +66,8 @@ export class ArtifactView extends ItemView {
   static mode: Mode = "page";
   static zoom = 1;
   static chatOpen = false;
+  /** The chat panel's width (wide layout) or height (narrow), in px. */
+  static chatSize = CHAT_SIZE_DEFAULT;
   static connectionId = "";
 
   private path = "";
@@ -71,6 +76,8 @@ export class ArtifactView extends ItemView {
   private toolbar!: HTMLElement;
   private body!: HTMLElement;
   private stage!: HTMLElement;
+  /** The drag handle between the stage and the chat. */
+  private grip!: HTMLElement;
   private chat!: HTMLElement;
   private header: HTMLElement | null = null;
   private messages!: HTMLElement;
@@ -158,7 +165,14 @@ export class ArtifactView extends ItemView {
     this.toolbar = this.contentEl.createDiv("artifacts-toolbar");
     this.body = this.contentEl.createDiv("artifacts-body");
     this.stage = this.body.createDiv("artifacts-stage");
+    this.grip = this.body.createDiv("artifacts-grip");
     this.chat = this.body.createDiv("artifacts-chat");
+    this.applyChatSize();
+    this.registerDomEvent(this.grip, "pointerdown", (e) => this.startChatDrag(e));
+    this.registerDomEvent(this.grip, "dblclick", () => {
+      ArtifactView.chatSize = CHAT_SIZE_DEFAULT;
+      this.applyChatSize();
+    });
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
         if (file.path === this.path) this.refresh();
@@ -306,6 +320,34 @@ export class ArtifactView extends ItemView {
     } catch (error) {
       this.plugin.notify(`Resetting ${meta.name} failed: ${errorMessage(error)}`);
     }
+  }
+
+  /** Applies the chat panel's dragged size; the narrow layout reads it as a height. */
+  private applyChatSize() {
+    this.chat.style.setProperty("--artifacts-chat-size", `${Math.round(ArtifactView.chatSize)}px`);
+  }
+
+  /** Drags the grip to resize the chat: width side by side, height when stacked. */
+  private startChatDrag(e: PointerEvent) {
+    e.preventDefault();
+    const grip = this.grip;
+    grip.setPointerCapture(e.pointerId);
+    grip.addClass("is-dragging");
+    const move = (ev: PointerEvent) => {
+      const rect = this.body.getBoundingClientRect();
+      const stacked = getComputedStyle(this.body).flexDirection === "column";
+      const size = stacked ? rect.bottom - ev.clientY : rect.right - ev.clientX;
+      const max = stacked ? rect.height * 0.8 : rect.width * 0.7;
+      ArtifactView.chatSize = Math.min(max, Math.max(stacked ? 120 : 220, size));
+      this.applyChatSize();
+    };
+    const stop = () => {
+      grip.removeClass("is-dragging");
+      grip.removeEventListener("pointermove", move);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", stop, { once: true });
+    grip.addEventListener("pointercancel", stop, { once: true });
   }
 
   /** Obsidian's status bar floats over the bottom right of the window: keeps the composer above it. */
@@ -531,6 +573,7 @@ export class ArtifactView extends ItemView {
   private renderChat() {
     const chat = this.chat;
     chat.toggle(ArtifactView.chatOpen && !!this.meta);
+    this.grip.toggle(ArtifactView.chatOpen && !!this.meta);
     if (!ArtifactView.chatOpen || !this.meta) return;
     chat.empty();
     this.header = chat.createDiv("artifacts-chat-head");
