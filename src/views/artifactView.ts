@@ -272,9 +272,9 @@ export class ArtifactView extends ItemView {
     this.applyZoom();
   }
 
-  /** Ctrl+wheel: a notch (about 100) is one step, smaller deltas add up to one. */
+  /** Ctrl+wheel, browser-style: up (negative delta) zooms in; a notch (about 100) is one step. */
   private zoomWheel(delta: number) {
-    this.zoomDelta += delta;
+    this.zoomDelta -= delta;
     const steps = Math.trunc(this.zoomDelta / 50);
     if (!steps) return;
     this.zoomDelta -= steps * 50;
