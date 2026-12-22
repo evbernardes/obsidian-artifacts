@@ -360,7 +360,7 @@ export class TemplateEditorModal extends Modal {
 
   /** Copies this template's own steps into the settings' pipeline list, keeping the template custom. */
   private async savePipeline() {
-    const steps = this.pipelineSteps().map((s) => ({ name: text(s.name).trim(), prompt: text(s.prompt).trim() }));
+    const steps = this.pipelineSteps().map((s) => ({ name: text(s.name).trim(), prompt: text(s.prompt).trim(), ...(s.html === true ? { html: true } : {}) }));
     if (steps.length < 2 || steps.some((s) => !s.name || !s.prompt)) {
       this.fail("A reusable pipeline needs at least 2 steps, each with a name and a prompt");
       return;
@@ -412,6 +412,11 @@ export class TemplateEditorModal extends Modal {
       retitle();
     });
     this.textarea(grid, "Prompt", text(step.prompt), (v) => set(step, "prompt", v));
+    const check = row.createEl("label", { cls: "artifacts-check" });
+    const html = check.createEl("input", { type: "checkbox" });
+    html.checked = step.html === true;
+    html.addEventListener("change", () => set(step, "html", html.checked));
+    check.createSpan({ text: "Produces HTML (gets the page instructions)" });
   }
 
   private fail(message: string) {

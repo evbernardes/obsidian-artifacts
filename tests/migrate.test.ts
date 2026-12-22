@@ -17,6 +17,23 @@ describe("migrateSettings", () => {
     expect(migrateSettings(raw).settings).toBe(raw);
   });
 
+  it("refreshes the first shipped Standard pipeline to the one with a review step", () => {
+    const old = {
+      pipelines: [{ name: "Standard", steps: [{ name: "Plan", prompt: "p" }, { name: "Content", prompt: "c" }, { name: "Build the page", prompt: "b" }] }],
+      defaultPipeline: "Standard",
+    };
+    const { settings, notes } = migrateSettings(old);
+    expect(settings.pipelines).toEqual([STANDARD_PIPELINE]);
+    expect(settings.defaultPipeline).toBe("Standard");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("Refreshed");
+  });
+
+  it("leaves a customised Standard pipeline alone", () => {
+    const raw = { pipelines: [{ name: "Standard", steps: [{ name: "Mine", prompt: "x" }, { name: "Yours", prompt: "y" }] }] };
+    expect(migrateSettings(raw).settings).toBe(raw);
+  });
+
   it("removes the default update prompt quietly", () => {
     const { settings, notes } = migrateSettings({ artifactsFolder: "A", updatePrompt: OLD_UPDATE_PROMPT });
     expect(settings).toEqual({ artifactsFolder: "A", pipelines: [STANDARD_PIPELINE], defaultPipeline: STANDARD_PIPELINE.name });

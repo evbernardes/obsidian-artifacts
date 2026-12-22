@@ -80,8 +80,14 @@ export const STANDARD_PIPELINE: PipelineDef = {
     },
     {
       name: "Build the page",
+      html: true,
       prompt:
-        "Assemble the final single-file HTML page from the plan and the content: inline CSS and JavaScript, working controls, figures as inline SVG, everything from the checklist. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+        "Assemble the single-file HTML page from the plan and the content: inline CSS and JavaScript, working controls, figures as inline SVG, everything from the checklist. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+    },
+    {
+      name: "Review and fix",
+      prompt:
+        "Review the built page against the request and the checklist: every button and control is wired and works, figures and any MathJax/LaTeX render, the layout holds at phone width, and nothing from the checklist is missing or a placeholder. Fix what you find. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
     },
   ],
 };

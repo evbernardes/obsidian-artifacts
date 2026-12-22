@@ -122,8 +122,13 @@ pipeline:
   - name: Gather requirements
     prompt: Collect everything the page must contain.
   - name: Build
-    prompt: Produce the whole page in one ```html block.
+    prompt: Produce the page in one ```html block.
+    html: true        # may produce the HTML page; gets the generation instructions
+  - name: Review and fix
+    prompt: Check every control, figure and formula; fix what is broken; return the corrected page.
 ```
+
+A step flagged `html: true` (and always the last step) is sent the generation instructions instead of the plain-Markdown pipeline prompt, so a page can be built and then reviewed in a later step; the page saved is the one in the last step's reply.
 
 Each run keeps its files in a hidden `.run/<job-id>/` folder inside the artifact's folder: `run.json` records the steps and their status, and one `step-<n>-<name>.md` file per step holds the step's prompt and, once done, the model's reply under an **Output** heading. All step files appear when the run starts, so you can watch the build progress. Enable "show hidden files" in Obsidian's settings to see the `.run` folder. A failed or stopped run resumes where it left off: **Retry** skips the steps already done and continues from the failed one.
 

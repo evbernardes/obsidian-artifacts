@@ -243,6 +243,12 @@ describe("pipeline", () => {
     expect(() => load("---\npipeline: 42\n---\nHi")).toThrow(/pipeline must be a list of steps/);
   });
 
+  it("parses the html flag on a step", () => {
+    const t = load("---\npipeline:\n  - name: Build\n    prompt: Make it.\n    html: true\n  - name: Review\n    prompt: Check it.\n---\nHi");
+    expect(t.pipeline?.[0].html).toBe(true);
+    expect(t.pipeline?.[1].html).toBeUndefined();
+  });
+
   it("rejects a named pipeline whose steps are broken", () => {
     const bad: PipelineSource = { pipelines: [{ name: "Bad", steps: [{ name: "First", prompt: "Do it." }, { name: "Second", prompt: "" }] }], defaultPipeline: "" };
     expect(() => load("---\npipeline: Bad\n---\nHi", "T.md", bad)).toThrow(/prompt is empty/);

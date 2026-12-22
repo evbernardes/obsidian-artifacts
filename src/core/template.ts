@@ -35,6 +35,8 @@ export interface TemplateField {
 export interface PipelineStepText {
   name: string;
   prompt: string;
+  /** The step may produce the HTML page: it gets the generation instructions instead of the plain-Markdown pipeline ones. */
+  html?: boolean;
 }
 
 /** One step of a build pipeline: a model call with its own prompt, whose reply is kept in a step file. */
@@ -148,7 +150,7 @@ function parseSteps(raw: unknown, label: string, problems: string[]): PipelineSt
     const prompt = asString(s.prompt).trim();
     if (!name) problems.push(`${label} step ${i + 1}: name is empty`);
     if (!prompt) problems.push(`${label} step ${i + 1}: prompt is empty`);
-    steps.push({ name, prompt, file: stepFileName(i, name || `step${i + 1}`) });
+    steps.push({ name, prompt, file: stepFileName(i, name || `step${i + 1}`), ...(s.html === true ? { html: true } : {}) });
   }
   return steps;
 }

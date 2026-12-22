@@ -84,6 +84,12 @@ describe("buildStepMessages", () => {
     expect(messages[0]).toEqual({ role: "system", content: "You are a helpful assistant." });
   });
 
+  it("sends the generation system to a non-last step flagged html", () => {
+    const flagged = [{ ...steps[0], html: true }, steps[1], steps[2]];
+    const messages = buildStepMessages("gen system", "req", flagged, [], 0);
+    expect(messages[0]).toEqual({ role: "system", content: "gen system" });
+  });
+
   it("sends only the system prompt and one user message for step 0", () => {
     const messages = buildStepMessages("You are a helpful assistant.", "A page about knots.", steps, [], 0);
     expect(messages).toHaveLength(2);

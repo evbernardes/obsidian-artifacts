@@ -8,6 +8,18 @@ export function migrateSettings(raw: Record<string, unknown>): { settings: Recor
   if (!("pipelines" in settings)) {
     settings = { ...settings, pipelines: [STANDARD_PIPELINE], defaultPipeline: STANDARD_PIPELINE.name };
     notes.push(`Added the shipped "${STANDARD_PIPELINE.name}" pipeline and set it as the default`);
+  } else if (Array.isArray(settings.pipelines)) {
+    // refresh the shipped pipeline when it is still the first shipped one (3 steps, no html flag)
+    const oldNames = ["Plan", "Content", "Build the page"];
+    const pipelines = settings.pipelines as Record<string, any>[];
+    const i = pipelines.findIndex(
+      (p) => p && p.name === STANDARD_PIPELINE.name && Array.isArray(p.steps) && p.steps.length === oldNames.length
+        && p.steps.every((s: Record<string, any>, j: number) => s?.name === oldNames[j] && !s?.html),
+    );
+    if (i >= 0) {
+      settings = { ...settings, pipelines: pipelines.map((p, j) => (j === i ? STANDARD_PIPELINE : p)) };
+      notes.push(`Refreshed the shipped "${STANDARD_PIPELINE.name}" pipeline (now ends with a review step)`);
+    }
   }
   if ("updatePrompt" in settings) {
     const { updatePrompt, ...rest } = settings;

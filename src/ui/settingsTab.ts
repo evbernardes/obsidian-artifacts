@@ -184,6 +184,15 @@ export class ArtifactsSettingTab extends PluginSettingTab {
         save();
         this.display();
       });
+      const htmlLabel = buttons.createEl("label", { cls: "artifacts-check", attr: { title: "This step may produce the HTML page" } });
+      const htmlCb = htmlLabel.createEl("input", { type: "checkbox" });
+      htmlCb.checked = s.html === true;
+      htmlCb.addEventListener("change", () => {
+        if (htmlCb.checked) s.html = true;
+        else delete s.html;
+        save();
+      });
+      htmlLabel.createSpan({ text: "HTML" });
     };
     p.steps.forEach((s, i) => stepRow(s, i));
     box.createEl("button", { cls: "artifacts-add", text: "+ Step" }).addEventListener("click", () => {

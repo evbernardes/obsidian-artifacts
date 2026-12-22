@@ -6,6 +6,8 @@ export interface RunStep {
   name: string;
   prompt: string;
   file: string;
+  /** The step may produce the HTML page. */
+  html?: boolean;
   status: "pending" | "running" | "done" | "failed";
   seconds?: number;
   /** Wall-clock seconds from the first reasoning chunk to the first content chunk. */
@@ -63,16 +65,17 @@ export const PIPELINE_STEP_SYSTEM = `You are one step of a multi-step build pipe
 /**
  * The messages for step `i`: a system prompt, then one user message with the rendered
  * template prompt, this step's instruction, and each earlier step's output under its name.
- * `outputs` holds the reply text of steps 0..i-1, in order. Every step but the last gets
- * PIPELINE_STEP_SYSTEM, so it cannot answer with the page; the last step gets `system`,
- * the generation instructions that require the whole HTML document.
+ * `outputs` holds the reply text of steps 0..i-1, in order. Steps that may produce the page
+ * (flagged `html`, and always the last one) get `system`, the generation instructions that
+ * require the whole HTML document; every other step gets PIPELINE_STEP_SYSTEM, so it cannot
+ * answer with the page.
  */
 export function buildStepMessages(system: string, requestPrompt: string, steps: PipelineStep[], outputs: string[], i: number): ChatMessage[] {
   const step = steps[i];
   const earlier = steps.slice(0, i).map((s, j) => `### ${s.name}\n\n${outputs[j]}`).join("\n\n");
   const user = `${requestPrompt}\n\n## Step ${i + 1} of ${steps.length}: ${step.name}\n\n${step.prompt}${earlier ? `\n\n## Earlier steps\n\n${earlier}` : ""}\n`;
   return [
-    { role: "system", content: i === steps.length - 1 ? system : PIPELINE_STEP_SYSTEM },
+    { role: "system", content: step.html || i === steps.length - 1 ? system : PIPELINE_STEP_SYSTEM },
     { role: "user", content: user },
   ];
 }
