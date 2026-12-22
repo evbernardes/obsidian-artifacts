@@ -160,6 +160,9 @@
 
 /* Settings */
 .artifacts-connection { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); padding: 0 12px 4px; margin: 10px 0; }
+.artifacts-connection > summary { display: flex; align-items: center; gap: 4px; cursor: pointer; font-weight: var(--font-semibold); padding: 8px 0; }
+.artifacts-connection > summary > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifacts-connection[open] > summary { margin-bottom: 4px; }
 .artifacts-connection-status { font-size: var(--font-ui-small); color: var(--text-muted); white-space: pre-wrap; }
 .artifacts-connection-status:empty { display: none; }
 .artifacts-setting-prompt { flex-wrap: wrap; }

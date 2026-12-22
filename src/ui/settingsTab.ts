@@ -11,6 +11,8 @@ import { errorMessage } from "./progress";
 export class ArtifactsSettingTab extends PluginSettingTab {
   /** Models listed per connection id, kept while the tab is open. */
   private models = new Map<string, ModelInfo[]>();
+  /** The section tab shown; kept for the session. */
+  private tab = 0;
 
   constructor(app: App, private plugin: ArtifactsPlugin) {
     super(app, plugin);
@@ -18,20 +20,44 @@ export class ArtifactsSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl, plugin } = this;
-    const settings = plugin.settings;
     const scroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass("artifacts-settings");
     const save = () => void plugin.saveSettings();
 
-    new Setting(containerEl).setName("Folders").setHeading();
-    new Setting(containerEl).setName("Artifacts").addText((t) =>
+    const sections: { label: string; render: (panel: HTMLElement) => void }[] = [
+      { label: "General", render: (p) => this.general(p, save) },
+      { label: "Connections", render: (p) => this.connections(p, save) },
+      { label: "Instructions", render: (p) => this.instructions(p) },
+      { label: "Custom messages", render: (p) => this.customMessages(p) },
+      { label: "Pipelines", render: (p) => this.pipelines(p) },
+    ];
+    if (plugin.sharing) sections.push({ label: "Sharing", render: (p) => this.sharing(p, plugin.sharing!) });
+
+    const tabBar = containerEl.createDiv("artifacts-tabs");
+    const panels = sections.map(() => containerEl.createDiv("artifacts-panel"));
+    const buttons = sections.map((s, i) => tabBar.createEl("button", { cls: "artifacts-tab", text: s.label }));
+    const show = (i: number) => {
+      this.tab = i;
+      panels.forEach((panel, j) => panel.toggleClass("is-active", i === j));
+      buttons.forEach((button, j) => button.toggleClass("is-active", i === j));
+    };
+    buttons.forEach((button, i) => button.addEventListener("click", () => show(i)));
+    sections.forEach((s, i) => s.render(panels[i]));
+    show(Math.min(this.tab, sections.length - 1));
+    containerEl.scrollTop = scroll;
+  }
+
+  private general(el: HTMLElement, save: () => void) {
+    const settings = this.plugin.settings;
+    new Setting(el).setName("Folders").setHeading();
+    new Setting(el).setName("Artifacts").addText((t) =>
       t.setPlaceholder("Artifacts").setValue(settings.artifactsFolder).onChange((v) => {
         settings.artifactsFolder = v.trim();
         save();
       }),
     );
-    new Setting(containerEl).setName("Templates").addText((t) =>
+    new Setting(el).setName("Templates").addText((t) =>
       t.setPlaceholder("Artifacts/Templates").setValue(settings.templatesFolder).onChange((v) => {
         settings.templatesFolder = v.trim();
         save();
@@ -39,19 +65,21 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     ).addButton((b) =>
       b.setButtonText("Add default templates").onClick(async () => {
         try {
-          const added = await plugin.store.addDefaultTemplates();
-          plugin.notify(added.length ? `Added: ${added.join(", ")}` : "All default templates are there");
+          const added = await this.plugin.store.addDefaultTemplates();
+          this.plugin.notify(added.length ? `Added: ${added.join(", ")}` : "All default templates are there");
         } catch (error) {
-          plugin.notify(`Adding templates failed: ${errorMessage(error)}`);
+          this.plugin.notify(`Adding templates failed: ${errorMessage(error)}`);
         }
       }),
     );
+  }
 
-    new Setting(containerEl).setName("Connections").setHeading();
-    new Setting(containerEl).setName("Default").addDropdown((d) => {
+  private connections(el: HTMLElement, save: () => void) {
+    const settings = this.plugin.settings;
+    new Setting(el).setName("Default").addDropdown((d) => {
       for (const c of settings.connections) d.addOption(c.id, c.name);
       if (!settings.connections.length) d.addOption("", "—");
-      d.setValue(plugin.defaultConnection()?.id ?? "").onChange((v) => {
+      d.setValue(this.plugin.defaultConnection()?.id ?? "").onChange((v) => {
         settings.defaultConnection = v;
         save();
       });
@@ -64,24 +92,18 @@ export class ArtifactsSettingTab extends PluginSettingTab {
         this.display();
       }),
     );
-    for (const conn of settings.connections) this.connection(containerEl, conn);
-
-    if (plugin.sharing) this.sharing(containerEl, plugin.sharing);
-
-    new Setting(containerEl).setName("Instructions").setHeading();
-    this.prompt(containerEl, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
-    this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
-
-    this.customMessages(containerEl);
-    this.pipelines(containerEl);
-    containerEl.scrollTop = scroll;
+    for (const conn of settings.connections) this.connection(el, conn);
   }
 
-  /** Reusable build pipelines: the default, then one box per pipeline with its steps. */
+  private instructions(el: HTMLElement) {
+    this.prompt(el, "New artifact", "generationPrompt", DEFAULT_GENERATION_PROMPT);
+    this.prompt(el, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
+  }
+
+  /** Reusable build pipelines: the default, then one collapsible box per pipeline with its steps. */
   private pipelines(el: HTMLElement) {
     const settings = this.plugin.settings;
     const save = () => void this.plugin.saveSettings();
-    new Setting(el).setName("Pipelines").setHeading();
     new Setting(el).setName("Default pipeline").addDropdown((d) => {
       d.addOption("", "— none —");
       for (const p of settings.pipelines) d.addOption(p.name, p.name);
@@ -98,20 +120,22 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     });
   }
 
-  /** One saved pipeline: rename, reorder and edit its steps, or delete it. */
+  /** One saved pipeline, collapsed by default: rename, reorder and edit its steps, or delete it. */
   private pipelineBox(el: HTMLElement, p: PipelineDef) {
     const settings = this.plugin.settings;
     const save = () => void this.plugin.saveSettings();
-    const box = el.createDiv("artifacts-connection");
-    const head = new Setting(box).setName(p.name + (settings.defaultPipeline === p.name ? " (default)" : "")).setHeading();
-    head.addExtraButton((b) =>
-      b.setIcon("trash").setTooltip("Delete").onClick(() => {
-        settings.pipelines = settings.pipelines.filter((x) => x !== p);
-        if (settings.defaultPipeline === p.name) settings.defaultPipeline = "";
-        save();
-        this.display();
-      }),
-    );
+    const box = el.createEl("details", { cls: "artifacts-connection" });
+    const summary = box.createEl("summary");
+    summary.createSpan({ text: p.name + (settings.defaultPipeline === p.name ? " (default)" : "") });
+    const del = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Delete" } });
+    setIcon(del, "trash-2");
+    del.addEventListener("click", (e) => {
+      e.preventDefault();
+      settings.pipelines = settings.pipelines.filter((x) => x !== p);
+      if (settings.defaultPipeline === p.name) settings.defaultPipeline = "";
+      save();
+      this.display();
+    });
     new Setting(box).setName("Name").addText((t) =>
       t.setPlaceholder("Name").setValue(p.name).onChange((v) => {
         const name = v.trim();
@@ -173,7 +197,6 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   private customMessages(el: HTMLElement) {
     const settings = this.plugin.settings;
     const save = () => void this.plugin.saveSettings();
-    new Setting(el).setName("Custom messages").setHeading();
     const list = el.createDiv();
     const row = (item: { name: string; text: string }) => {
       const div = list.createDiv("artifacts-custom-row");
@@ -258,39 +281,45 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   private connection(parent: HTMLElement, conn: Connection) {
     const { plugin } = this;
     const save = () => void plugin.saveSettings();
-    const box = parent.createDiv("artifacts-connection");
     const isDefault = plugin.defaultConnection()?.id === conn.id;
+    const box = parent.createEl("details", { cls: "artifacts-connection" });
 
-    const head = new Setting(box).setName(conn.name + (isDefault ? " (default)" : "")).setHeading();
+    const summary = box.createEl("summary");
+    summary.createSpan({ text: conn.name + (isDefault ? " (default)" : "") });
+    const test = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Test" } });
+    setIcon(test, "play");
+    const del = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Delete" } });
+    setIcon(del, "trash-2");
+
     const status = box.createDiv("artifacts-connection-status");
     const show = (text: string, ok: boolean) => {
       status.setText(text);
       status.toggleClass("artifacts-error-text", !ok);
     };
-    head.addButton((b) =>
-      b.setButtonText("Test").onClick(async () => {
-        b.setDisabled(true);
-        show("Testing…", true);
-        const apiKey = plugin.apiKey(conn);
+    test.addEventListener("click", (e) => {
+      e.preventDefault();
+      test.disabled = true;
+      show("Testing…", true);
+      void (async () => {
         try {
+          const apiKey = plugin.apiKey(conn);
           await checkConnection(conn, apiKey, plugin.http());
           const result = await chat(conn, apiKey, [{ role: "user", content: "Say hello in one short sentence." }], plugin.http());
           show(`OK · ${result.seconds.toFixed(1)} s · ${result.content.trim().slice(0, 120)}`, true);
         } catch (error) {
           show(errorMessage(error), false);
         } finally {
-          b.setDisabled(false);
+          test.disabled = false;
         }
-      }),
-    );
-    head.addExtraButton((b) =>
-      b.setIcon("trash").setTooltip("Delete").onClick(() => {
-        plugin.settings.connections = plugin.settings.connections.filter((c) => c !== conn);
-        if (plugin.settings.defaultConnection === conn.id) plugin.settings.defaultConnection = plugin.settings.connections[0]?.id ?? "";
-        save();
-        this.display();
-      }),
-    );
+      })();
+    });
+    del.addEventListener("click", (e) => {
+      e.preventDefault();
+      plugin.settings.connections = plugin.settings.connections.filter((c) => c !== conn);
+      if (plugin.settings.defaultConnection === conn.id) plugin.settings.defaultConnection = plugin.settings.connections[0]?.id ?? "";
+      save();
+      this.display();
+    });
 
     new Setting(box).setName("Name").addText((t) =>
       t.setValue(conn.name).onChange((v) => {
