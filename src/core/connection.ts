@@ -186,11 +186,24 @@ export interface ChatMessage {
   content: string;
 }
 
+/** Token counts from the API's usage field, when it sends one. */
+export interface TokenUsage {
+  prompt: number;
+  completion: number;
+  /** The part of completion spent reasoning, when the API reports it. */
+  reasoning: number;
+}
+
 export interface ChatResult {
   content: string;
   reasoning: string;
   finishReason: string | null;
   seconds: number;
+  usage?: TokenUsage;
+  /** Wall-clock seconds from the first reasoning chunk to the first content chunk, when streaming. */
+  thinkSeconds?: number;
+  /** Wall-clock seconds from the first content chunk to the end, when streaming. */
+  genSeconds?: number;
 }
 
 export interface ChatOptions {
@@ -243,11 +256,16 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
   if (effort) body.reasoning_effort = effort;
   const maxTokens = options.maxTokens ?? conn.maxTokens;
   if (maxTokens > 0) body.max_tokens = maxTokens;
+  // ask the stream to end with a usage chunk
+  if (http.streams) body.stream_options = { include_usage: true };
 
   let content = "";
   let reasoning = "";
   let finishReason: string | null = null;
   let streamError = "";
+  let usage: TokenUsage | undefined;
+  let firstReasoningAt = 0;
+  let firstContentAt = 0;
   const parser = new SseParser();
   let received = false;
 
@@ -256,10 +274,14 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
         received = true;
         for (const event of parser.push(text) as Array<Record<string, any>>) {
           if (event.error) streamError = event.error.message ?? JSON.stringify(event.error);
+          if (event.usage) usage = usageOf(event.usage);
           const choice = event.choices?.[0];
           if (!choice) continue;
           content += textOf(choice.delta?.content);
           reasoning += textOf(choice.delta?.reasoning_content ?? choice.delta?.reasoning);
+          const now = Date.now();
+          if (reasoning && !firstReasoningAt) firstReasoningAt = now;
+          if (content && !firstContentAt) firstContentAt = now;
           if (choice.finish_reason) finishReason = choice.finish_reason;
         }
         options.onProgress?.(content, reasoning);
@@ -278,10 +300,12 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
 
   if (!http.streams) {
     try {
-      const choice = JSON.parse(response.text)?.choices?.[0];
+      const parsed = JSON.parse(response.text);
+      const choice = parsed?.choices?.[0];
       content = textOf(choice?.message?.content);
       reasoning = textOf(choice?.message?.reasoning_content ?? choice?.message?.reasoning);
       finishReason = choice?.finish_reason ?? null;
+      if (parsed?.usage) usage = usageOf(parsed.usage);
     } catch {
       throw new ConnectionError("bad_reply", `${conn.name}: the reply is not JSON: ${response.text.slice(0, 300)}`);
     }
@@ -296,5 +320,21 @@ export async function chat(conn: Connection, apiKey: string, messages: ChatMessa
     const why = finishReason === "length" ? " (it ran out of tokens while reasoning)" : "";
     throw new ConnectionError("bad_reply", `${conn.name} returned an empty answer${why}`);
   }
-  return { content, reasoning, finishReason, seconds: (Date.now() - started) / 1000 };
+  const end = Date.now();
+  const result: ChatResult = { content, reasoning, finishReason, seconds: (end - started) / 1000 };
+  if (usage) result.usage = usage;
+  if (http.streams) {
+    if (firstReasoningAt) result.thinkSeconds = ((firstContentAt || end) - firstReasoningAt) / 1000;
+    if (firstContentAt) result.genSeconds = (end - firstContentAt) / 1000;
+  }
+  return result;
+}
+
+/** The API's usage field, normalised; reasoning tokens default to 0 when not reported. */
+function usageOf(raw: Record<string, any>): TokenUsage {
+  return {
+    prompt: Number(raw?.prompt_tokens ?? 0),
+    completion: Number(raw?.completion_tokens ?? 0),
+    reasoning: Number(raw?.completion_tokens_details?.reasoning_tokens ?? 0),
+  };
 }

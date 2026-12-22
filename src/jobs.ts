@@ -2,7 +2,7 @@
 import { type EventRef, Events, normalizePath } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import { buildChatMessages, type Draft, type Turn } from "./core/chat";
-import { AbortedError, chat, type ChatMessage, effortOf } from "./core/connection";
+import { AbortedError, chat, type ChatMessage, type ChatResult, effortOf } from "./core/connection";
 import { applyEdits, parseReply } from "./core/edits";
 import { extractHtml } from "./core/html";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
@@ -176,8 +176,9 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
     const started = Date.now();
     let content: string;
     let thinking = "";
+    let result: ChatResult;
     try {
-      const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
+      result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
       content = result.content;
       thinking = result.reasoning;
       totalSeconds += result.seconds;
@@ -194,6 +195,9 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
     const seconds = (Date.now() - started) / 1000;
     step.status = "done";
     step.seconds = Math.round(seconds);
+    if (result.usage) step.usage = result.usage;
+    if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
+    if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
     outputs.push(content);
 
     if (i === run.steps.length - 1) {

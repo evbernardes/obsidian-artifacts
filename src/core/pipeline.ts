@@ -8,6 +8,12 @@ export interface RunStep {
   file: string;
   status: "pending" | "running" | "done" | "failed";
   seconds?: number;
+  /** Wall-clock seconds from the first reasoning chunk to the first content chunk. */
+  thinkSeconds?: number;
+  /** Wall-clock seconds from the first content chunk to the end. */
+  genSeconds?: number;
+  /** Token counts of the step's call, when the API reports them. */
+  usage?: { prompt: number; completion: number; reasoning: number };
   error?: string;
 }
 

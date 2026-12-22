@@ -40,6 +40,22 @@ beforeAll(async () => {
           res.end('data: {"choices":[{"delta":{"reasoning_content":"hmm"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
           return;
         }
+        if (lastBody.model === "usage") {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          res.end(
+            'data: {"choices":[{"delta":{"reasoning_content":"think"}}]}\n\n'
+            + 'data: {"choices":[{"delta":{"content":"Hi"}}],"finish_reason":"stop"}\n\n'
+            + 'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"completion_tokens_details":{"reasoning_tokens":3}}}\n\n'
+            + "data: [DONE]\n\n",
+          );
+          return;
+        }
+        if (lastBody.model === "usagejson") {
+          res.writeHead(200, { "Content-Type": "application/json" }).end(
+            '{"choices":[{"message":{"content":"H"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":2}}',
+          );
+          return;
+        }
         if (lastBody.model === "reset" || lastBody.model === "short") {
           res.writeHead(200, { "Content-Type": "text/event-stream" });
           res.write('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n');
@@ -153,6 +169,22 @@ describe("chat", () => {
   it("sends no reasoning_effort for a model without one", async () => {
     await chat(conn({ model: "m0" }), "", [{ role: "user", content: "Hi" }], nodeHttp);
     expect(lastBody).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("asks for usage in the stream and reads it with the think/generate times", async () => {
+    const result = await chat(conn({ model: "usage" }), "", [{ role: "user", content: "Hi" }], nodeHttp);
+    expect(lastBody.stream_options).toEqual({ include_usage: true });
+    expect(result.usage).toEqual({ prompt: 10, completion: 5, reasoning: 3 });
+    expect(result.reasoning).toBe("think");
+    expect(result.content).toBe("Hi");
+    expect(result.thinkSeconds).toBeGreaterThanOrEqual(0);
+    expect(result.genSeconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it("reads usage from a non-streaming reply, reasoning tokens defaulting to 0", async () => {
+    const result = await chat(conn({ model: "usagejson" }), "", [{ role: "user", content: "Hi" }], { ...nodeHttp, streams: false });
+    expect(result.usage).toEqual({ prompt: 7, completion: 2, reasoning: 0 });
+    expect(result.thinkSeconds).toBeUndefined();
   });
 
   it("explains an empty answer cut by the token limit", async () => {
