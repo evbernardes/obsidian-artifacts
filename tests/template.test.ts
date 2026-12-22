@@ -190,3 +190,56 @@ describe("structured options", () => {
     expect(off.style_text).toBe("");
   });
 });
+
+describe("pipeline", () => {
+  it("parses a valid 3-step pipeline with derived file names", () => {
+    const t = load(
+      "---\npipeline:\n  - name: Gather requirements\n    prompt: Collect everything the page must contain.\n  - name: Plan the layout\n    prompt: Sketch the page structure.\n  - name: Build\n    prompt: Produce the whole page in one html block.\n---\nHi",
+    );
+    expect(t.pipeline).toEqual([
+      { name: "Gather requirements", prompt: "Collect everything the page must contain.", file: "step-1-gather-requirements.md" },
+      { name: "Plan the layout", prompt: "Sketch the page structure.", file: "step-2-plan-the-layout.md" },
+      { name: "Build", prompt: "Produce the whole page in one html block.", file: "step-3-build.md" },
+    ]);
+  });
+
+  it("leaves pipeline absent when not defined", () => {
+    const t = load("---\nfields:\n  - key: a\n---\nHi {{a}}");
+    expect(t.pipeline).toBeUndefined();
+  });
+
+  it("rejects a non-list pipeline", () => {
+    expect(() => load("---\npipeline: not-a-list\n---\nHi")).toThrow(/pipeline must be a list/);
+  });
+
+  it("rejects a single-step pipeline", () => {
+    expect(() => load("---\npipeline:\n  - name: Build\n    prompt: Make the page.\n---\nHi")).toThrow(/at least 2 steps/);
+  });
+
+  it("rejects steps with missing name or prompt", () => {
+    expect(() => load(`---
+pipeline:
+  - prompt: Do something.
+  - name: Build
+    prompt: Make the page.
+---
+Hi`)).toThrow(/name is empty/);
+    expect(() => load(`---
+pipeline:
+  - name: Gather
+  - name: Build
+    prompt: Make the page.
+---
+Hi`)).toThrow(/prompt is empty/);
+  });
+
+  it("gives same-named steps different file names via the index", () => {
+    const t = load("---\npipeline:\n  - name: Build\n    prompt: First.\n  - name: Build\n    prompt: Second.\n---\nHi");
+    expect(t.pipeline?.[0].file).toBe("step-1-build.md");
+    expect(t.pipeline?.[1].file).toBe("step-2-build.md");
+  });
+
+  it("rejects non-mapping steps", () => {
+    expect(() => load("---\npipeline:\n  - just a string\n  - name: Build\n    prompt: Make the page.\n---\nHi")).toThrow(/not a mapping/);
+  });
+});
