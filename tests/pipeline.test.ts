@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildStepMessages, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
+import { buildStepMessages, pageProblem, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
 import type { PipelineStep } from "../src/core/template";
 
 const steps: PipelineStep[] = [
@@ -68,6 +68,27 @@ describe("stepFileText", () => {
   it("omits the thinking section when there is none", () => {
     expect(stepFileText(steps[0], 0, "req", "out")).not.toContain("## Thinking");
     expect(stepFileText(steps[0], 0, "req", "out", "")).not.toContain("## Thinking");
+  });
+});
+
+describe("pageProblem", () => {
+  const page = "<!DOCTYPE html><html></html>";
+
+  it("fails loudly when the reply was cut off at the token limit", () => {
+    expect(pageProblem("length", page, true)).toMatch(/cut off at the token limit/);
+    expect(pageProblem("length", page, false)).toMatch(/cut off at the token limit/);
+    expect(pageProblem("length", null, true)).toMatch(/cut off at the token limit/);
+  });
+
+  it("requires a whole page from the last step, and from any html step", () => {
+    expect(pageProblem("stop", null, true)).toBe("the last step must return the page");
+    expect(pageProblem("stop", "no html here", true)).toBe("the last step must return the page");
+    expect(pageProblem("stop", null, false)).toBe("an html step must return the page in one html block");
+  });
+
+  it("accepts a whole page", () => {
+    expect(pageProblem("stop", page, true)).toBeNull();
+    expect(pageProblem(null, page, false)).toBeNull();
   });
 });
 

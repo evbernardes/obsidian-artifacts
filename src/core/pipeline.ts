@@ -56,6 +56,13 @@ export function stepFileText(step: PipelineStep, index: number, request: string,
   return output === undefined ? `${header}${think}` : `${header}${think}\n## Output\n\n${output}\n`;
 }
 
+/** Why a page-producing step's reply cannot be saved as the page; null when it can. A reply cut off at the token limit must fail loudly, not save a page whose script is truncated. */
+export function pageProblem(finishReason: string | null, page: string | null, isLast: boolean): string | null {
+  if (finishReason === "length") return "the reply was cut off at the token limit — raise Max tokens on the connection or make the page shorter";
+  if (!page || !/<html|<!doctype/i.test(page)) return isLast ? "the last step must return the page" : "an html step must return the page in one html block";
+  return null;
+}
+
 /** The system prompt for a pipeline step that is not the last: plain Markdown, no HTML. */
 export const PIPELINE_STEP_SYSTEM = `You are one step of a multi-step build pipeline that will produce a single-file web page.
 - Reply in plain Markdown only: no HTML, and nothing in an html code block.

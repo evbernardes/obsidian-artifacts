@@ -6,7 +6,7 @@ import { AbortedError, chat, type ChatMessage, type ChatResult, effortOf } from 
 import { applyEdits, parseReply } from "./core/edits";
 import { extractHtml } from "./core/html";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
-import { buildStepMessages, stepFileText, type RunRecord } from "./core/pipeline";
+import { buildStepMessages, pageProblem, stepFileText, type RunRecord } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
 import { preflight, type Ready } from "./ui/preflight";
 import { errorMessage, type HtmlReply, requestHtml } from "./ui/progress";
@@ -193,26 +193,27 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
     check();
 
     const seconds = (Date.now() - started) / 1000;
+    // A page-producing step (flagged html, or the last one) whose reply was cut off or has no page fails loudly, never saves a broken page.
+    const last = i === run.steps.length - 1;
+    const pageStep = step.html || last;
+    const { html: page } = pageStep ? extractHtml(content) : { html: null };
+    const problem = pageStep ? pageProblem(result.finishReason, page, last) : null;
+    if (problem) {
+      step.status = "failed";
+      step.error = problem;
+      run.error = problem;
+      await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
+      await plugin.store.writeRunRecord(runDir, run);
+      throw new Error(problem);
+    }
+    if (last) html = page!;
+
     step.status = "done";
     step.seconds = Math.round(seconds);
     if (result.usage) step.usage = result.usage;
     if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
     if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
     outputs.push(content);
-
-    if (i === run.steps.length - 1) {
-      // The last step must return the whole page.
-      const { html: page, problem } = extractHtml(content);
-      if (!page || !/<html|<!doctype/i.test(page)) {
-        step.status = "failed";
-        step.error = "the last step must return the page";
-        run.error = step.error;
-        await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
-        await plugin.store.writeRunRecord(runDir, run);
-        throw new Error("the last step must return the page");
-      }
-      html = page;
-    }
 
     await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
     run.current = i + 1;

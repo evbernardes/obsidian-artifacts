@@ -73,11 +73,11 @@ the lines that replace them
 
 /** The build step's instruction, shared by the shipped pipelines. */
 const BUILD_PROMPT =
-  "Assemble the single-file HTML page from the earlier steps: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything from the checklist, and a complete document down to </html> — a script cut off mid-line installs no handlers. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
+  "Assemble the single-file HTML page from the earlier steps: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything from the checklist, and a complete document down to </html> — a script cut off mid-line installs no handlers. Keep the whole document under about 40k tokens: concise markup, no repeated boilerplate, so the reply is never cut off. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
 
 /** The review step's instruction, shared by the shipped pipelines: static checks, then the corrected page. */
 const REVIEW_PROMPT =
-  "Review the built page against the request and the checklist. Check statically, in the code: the document is complete and ends with </html>; the <script> is not truncated mid-statement (a cut mid-line, like a lone out.push(, installs no handlers); every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder. Fix what you find. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
+  "Review the built page against the request and the checklist. Check statically, in the code: the document is complete and ends with </html>; the <script> is not truncated mid-statement (a cut mid-line, like a lone out.push(, installs no handlers); every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder. Fix what you find. If the page is too big to return whole, shorten it (compress markup, trim prose) rather than letting the reply get cut off. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
 
 /** The pipelines shipped with the plugin, added to the settings on first load. Standard is the default. */
 export const SHIPPED_PIPELINES: PipelineDef[] = [
