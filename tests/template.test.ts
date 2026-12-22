@@ -6,6 +6,7 @@ import {
   defaultValues,
   missingFields,
   parseTemplate,
+  type PipelineSource,
   placeholderTexts,
   promptView,
   renderArtifactName,
@@ -14,9 +15,9 @@ import {
   TemplateError,
 } from "../src/core/template";
 
-function load(text: string, path = "Templates/T.md") {
+function load(text: string, path = "Templates/T.md", source?: PipelineSource) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/)!;
-  return parseTemplate(path, parse(match[1]) ?? {}, match[2]);
+  return parseTemplate(path, parse(match[1]) ?? {}, match[2], source);
 }
 
 const shipped = readFileSync(`${__dirname}/../templates/Interactive explorer.md`, "utf8");
@@ -203,13 +204,48 @@ describe("pipeline", () => {
     ]);
   });
 
-  it("leaves pipeline absent when not defined", () => {
+  const source: PipelineSource = {
+    pipelines: [
+      { name: "Standard", steps: [{ name: "Plan", prompt: "Plan it." }, { name: "Build", prompt: "Build it." }] },
+      { name: "Paper", steps: [{ name: "Research", prompt: "Research it." }, { name: "Write", prompt: "Write it." }] },
+    ],
+    defaultPipeline: "Standard",
+  };
+
+  it("leaves pipeline absent when not defined and no default is set", () => {
     const t = load("---\nfields:\n  - key: a\n---\nHi {{a}}");
     expect(t.pipeline).toBeUndefined();
   });
 
-  it("rejects a non-list pipeline", () => {
-    expect(() => load("---\npipeline: not-a-list\n---\nHi")).toThrow(/pipeline must be a list/);
+  it("uses the default pipeline when the key is absent", () => {
+    const t = load("---\nfields:\n  - key: a\n---\nHi {{a}}", "Templates/T.md", source);
+    expect(t.pipeline).toEqual([
+      { name: "Plan", prompt: "Plan it.", file: "step-1-plan.md" },
+      { name: "Build", prompt: "Build it.", file: "step-2-build.md" },
+    ]);
+  });
+
+  it('resolves "none", "default" and a named pipeline', () => {
+    expect(load("---\npipeline: none\n---\nHi", "T.md", source).pipeline).toBeUndefined();
+    expect(load("---\npipeline: default\n---\nHi", "T.md", source).pipeline?.map((s) => s.name)).toEqual(["Plan", "Build"]);
+    expect(load("---\npipeline: Paper\n---\nHi", "T.md", source).pipeline?.map((s) => s.name)).toEqual(["Research", "Write"]);
+  });
+
+  it("rejects an unknown pipeline name", () => {
+    expect(() => load("---\npipeline: not-a-list\n---\nHi", "T.md", source)).toThrow(/pipeline "not-a-list" is not among the pipelines/);
+  });
+
+  it('rejects "default" when no default is set', () => {
+    expect(() => load("---\npipeline: default\n---\nHi")).toThrow(/no default pipeline is set/);
+  });
+
+  it("rejects a pipeline that is neither a name nor a list", () => {
+    expect(() => load("---\npipeline: 42\n---\nHi")).toThrow(/pipeline must be a list of steps/);
+  });
+
+  it("rejects a named pipeline whose steps are broken", () => {
+    const bad: PipelineSource = { pipelines: [{ name: "Bad", steps: [{ name: "First", prompt: "Do it." }, { name: "Second", prompt: "" }] }], defaultPipeline: "" };
+    expect(() => load("---\npipeline: Bad\n---\nHi", "T.md", bad)).toThrow(/prompt is empty/);
   });
 
   it("rejects a single-step pipeline", () => {

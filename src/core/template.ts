@@ -31,12 +31,25 @@ export interface TemplateField {
   max: number;
 }
 
-/** One step of a build pipeline: a model call with its own prompt, whose reply is kept in a step file. */
-export interface PipelineStep {
+/** One step of a build pipeline as saved: no file name yet, it is derived. */
+export interface PipelineStepText {
   name: string;
   prompt: string;
+}
+
+/** One step of a build pipeline: a model call with its own prompt, whose reply is kept in a step file. */
+export interface PipelineStep extends PipelineStepText {
   file: string;
 }
+
+/** Where named pipelines come from: the plugin's settings. */
+export interface PipelineSource {
+  pipelines: { name: string; steps: PipelineStepText[] }[];
+  /** The pipeline used when a template does not choose one; "" for none. */
+  defaultPipeline: string;
+}
+
+const NO_PIPELINES: PipelineSource = { pipelines: [], defaultPipeline: "" };
 
 /** The step's file name: step-<n>-<slug>.md, slug from the name. */
 export function stepFileName(i: number, name: string): string {
@@ -68,7 +81,7 @@ export interface ArtifactTemplate {
   /** Overrides the generation instructions of the settings when set. */
   system: string;
   body: string;
-  /** Sequential build steps; absent means a single generate request. */
+  /** Resolved build steps; absent means a single generate request. */
   pipeline?: PipelineStep[];
 }
 
@@ -114,35 +127,66 @@ function asOptions(value: unknown): TemplateOption[] {
   });
 }
 
-/** The pipeline steps from frontmatter; null when absent, problems appended otherwise. */
-function parsePipeline(raw: unknown, problems: string[]): PipelineStep[] | null {
-  if (raw === undefined || raw === null) return null;
+/** A list of steps as mappings with name and prompt; file names derived, problems appended. */
+function parseSteps(raw: unknown, label: string, problems: string[]): PipelineStep[] | null {
   if (!Array.isArray(raw)) {
-    problems.push("pipeline must be a list");
+    problems.push(`${label} must be a list of steps`);
     return null;
   }
   if (raw.length < 2) {
-    problems.push("pipeline needs at least 2 steps");
+    problems.push(`${label} needs at least 2 steps`);
     return null;
   }
   const steps: PipelineStep[] = [];
   for (const [i, entry] of raw.entries()) {
     if (typeof entry !== "object" || entry === null) {
-      problems.push(`pipeline step ${i + 1} is not a mapping`);
+      problems.push(`${label} step ${i + 1} is not a mapping`);
       continue;
     }
     const s = entry as Record<string, unknown>;
     const name = asString(s.name).trim();
     const prompt = asString(s.prompt).trim();
-    if (!name) problems.push(`pipeline step ${i + 1}: name is empty`);
-    if (!prompt) problems.push(`pipeline step ${i + 1}: prompt is empty`);
+    if (!name) problems.push(`${label} step ${i + 1}: name is empty`);
+    if (!prompt) problems.push(`${label} step ${i + 1}: prompt is empty`);
     steps.push({ name, prompt, file: stepFileName(i, name || `step${i + 1}`) });
   }
   return steps;
 }
 
+/**
+ * The template's `pipeline` value resolved to steps: absent or "default" means the default
+ * pipeline of the source, "none" no pipeline, any other string a named pipeline from the
+ * source, and a list the template's own steps. Null when there is no pipeline.
+ */
+function resolvePipeline(raw: unknown, source: PipelineSource, problems: string[]): PipelineStep[] | null {
+  const byName = (name: string, what: string): PipelineStep[] | null => {
+    const def = source.pipelines.find((p) => p.name === name);
+    if (!def) {
+      problems.push(`${what} is not among the pipelines in the settings`);
+      return null;
+    }
+    return parseSteps(def.steps, `pipeline "${name}"`, problems);
+  };
+  if (raw === undefined || raw === null || raw === "") {
+    return source.defaultPipeline ? byName(source.defaultPipeline, "the default pipeline") : null;
+  }
+  if (typeof raw === "string") {
+    const name = raw.trim();
+    if (name === "none") return null;
+    if (name === "default") {
+      if (!source.defaultPipeline) {
+        problems.push("pipeline: no default pipeline is set in the settings");
+        return null;
+      }
+      return byName(source.defaultPipeline, "the default pipeline");
+    }
+    return byName(name, `pipeline "${name}"`);
+  }
+  return parseSteps(raw, "pipeline", problems);
+}
+
 /** A template from its frontmatter and body; throws TemplateError listing every problem. */
-export function parseTemplate(path: string, frontmatter: Record<string, unknown>, body: string): ArtifactTemplate {
+export function parseTemplate(path: string, frontmatter: Record<string, unknown>, body: string, source: PipelineSource = NO_PIPELINES): ArtifactTemplate {
   const problems: string[] = [];
   const baseName = path.split("/").pop()!.replace(/\.md$/, "");
   const rawFields = frontmatter.fields ?? [];
@@ -204,7 +248,7 @@ export function parseTemplate(path: string, frontmatter: Record<string, unknown>
     }
   }
 
-  const pipeline = parsePipeline(frontmatter.pipeline, problems);
+  const pipeline = resolvePipeline(frontmatter.pipeline, source, problems);
 
   if (!body.trim()) problems.push("the note has no prompt below its frontmatter");
   if (problems.length) throw new TemplateError(path, problems);
