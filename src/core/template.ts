@@ -1,6 +1,7 @@
 // Prompt templates: a Markdown note whose frontmatter declares the form
 // fields and whose body is the prompt, written with Mustache tags.
 import Mustache from "mustache";
+import { safeName } from "./artifact";
 
 export const FIELD_TYPES = ["text", "textarea", "select", "checks", "lines", "file"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
@@ -30,6 +31,19 @@ export interface TemplateField {
   max: number;
 }
 
+/** One step of a build pipeline: a model call with its own prompt, whose reply is kept in a step file. */
+export interface PipelineStep {
+  name: string;
+  prompt: string;
+  file: string;
+}
+
+/** The step's file name: step-<n>-<slug>.md, slug from the name. */
+export function stepFileName(i: number, name: string): string {
+  const slug = safeName(name).toLowerCase().replace(/\s+/g, "-");
+  return `step-${i + 1}-${slug}.md`;
+}
+
 /** The text read from a file field's file. */
 export interface FileText {
   name: string;
@@ -54,6 +68,8 @@ export interface ArtifactTemplate {
   /** Overrides the generation instructions of the settings when set. */
   system: string;
   body: string;
+  /** Sequential build steps; absent means a single generate request. */
+  pipeline?: PipelineStep[];
 }
 
 export type FormValue = string | string[];
@@ -96,6 +112,33 @@ function asOptions(value: unknown): TemplateOption[] {
     }
     return { name: asString(entry), text: "", when: "" };
   });
+}
+
+/** The pipeline steps from frontmatter; null when absent, problems appended otherwise. */
+function parsePipeline(raw: unknown, problems: string[]): PipelineStep[] | null {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) {
+    problems.push("pipeline must be a list");
+    return null;
+  }
+  if (raw.length < 2) {
+    problems.push("pipeline needs at least 2 steps");
+    return null;
+  }
+  const steps: PipelineStep[] = [];
+  for (const [i, entry] of raw.entries()) {
+    if (typeof entry !== "object" || entry === null) {
+      problems.push(`pipeline step ${i + 1} is not a mapping`);
+      continue;
+    }
+    const s = entry as Record<string, unknown>;
+    const name = asString(s.name).trim();
+    const prompt = asString(s.prompt).trim();
+    if (!name) problems.push(`pipeline step ${i + 1}: name is empty`);
+    if (!prompt) problems.push(`pipeline step ${i + 1}: prompt is empty`);
+    steps.push({ name, prompt, file: stepFileName(i, name || `step${i + 1}`) });
+  }
+  return steps;
 }
 
 /** A template from its frontmatter and body; throws TemplateError listing every problem. */
@@ -161,6 +204,8 @@ export function parseTemplate(path: string, frontmatter: Record<string, unknown>
     }
   }
 
+  const pipeline = parsePipeline(frontmatter.pipeline, problems);
+
   if (!body.trim()) problems.push("the note has no prompt below its frontmatter");
   if (problems.length) throw new TemplateError(path, problems);
 
@@ -174,6 +219,7 @@ export function parseTemplate(path: string, frontmatter: Record<string, unknown>
     artifactName: asString(frontmatter["artifact-name"]) || titleField || baseName,
     system: asString(frontmatter.system),
     body,
+    ...(pipeline ? { pipeline } : {}),
   };
 }
 

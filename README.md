@@ -104,6 +104,16 @@ An option can be a mapping with `name`, `text` and `when` instead of a plain nam
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
+A template can define a `pipeline`: a list of at least two steps, each with a `name` and a `prompt`. The build then runs as sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page. Each step's reply is kept in a step file under the artifact's `.run/` folder, so a failed run resumes where it stopped.
+
+```yaml
+pipeline:
+  - name: Gather requirements
+    prompt: Collect everything the page must contain.
+  - name: Build
+    prompt: Produce the whole page in one ```html block.
+```
+
 The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copies it for use elsewhere.
 
 ## Artifacts
