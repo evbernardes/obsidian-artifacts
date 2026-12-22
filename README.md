@@ -104,7 +104,7 @@ An option can be a mapping with `name`, `text` and `when` instead of a plain nam
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
-A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page.
+A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. Every step but the last is sent a pipeline system prompt (plain Markdown, no HTML), so it cannot answer with the page; only the last step gets the generation instructions, and it must return the whole page.
 
 Pipelines are saved in the settings under **Pipelines**, one of them marked as the default (a fresh install gets the shipped **Standard** pipeline, plan → content → page, as the default). A template picks its pipeline in the `pipeline` key:
 

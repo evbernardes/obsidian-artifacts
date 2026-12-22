@@ -54,17 +54,25 @@ export function stepFileText(step: PipelineStep, index: number, request: string,
   return output === undefined ? `${header}${think}` : `${header}${think}\n## Output\n\n${output}\n`;
 }
 
+/** The system prompt for a pipeline step that is not the last: plain Markdown, no HTML. */
+export const PIPELINE_STEP_SYSTEM = `You are one step of a multi-step build pipeline that will produce a single-file web page.
+- Reply in plain Markdown only: no HTML, and nothing in an html code block.
+- Do the one thing this step asks for, using the request and the earlier steps' outputs below.
+- The last step of the pipeline assembles the page; your reply is only its input.`;
+
 /**
- * The messages for step `i`: the system prompt, then one user message with the rendered
+ * The messages for step `i`: a system prompt, then one user message with the rendered
  * template prompt, this step's instruction, and each earlier step's output under its name.
- * `outputs` holds the reply text of steps 0..i-1, in order.
+ * `outputs` holds the reply text of steps 0..i-1, in order. Every step but the last gets
+ * PIPELINE_STEP_SYSTEM, so it cannot answer with the page; the last step gets `system`,
+ * the generation instructions that require the whole HTML document.
  */
 export function buildStepMessages(system: string, requestPrompt: string, steps: PipelineStep[], outputs: string[], i: number): ChatMessage[] {
   const step = steps[i];
   const earlier = steps.slice(0, i).map((s, j) => `### ${s.name}\n\n${outputs[j]}`).join("\n\n");
   const user = `${requestPrompt}\n\n## Step ${i + 1} of ${steps.length}: ${step.name}\n\n${step.prompt}${earlier ? `\n\n## Earlier steps\n\n${earlier}` : ""}\n`;
   return [
-    { role: "system", content: system },
+    { role: "system", content: i === steps.length - 1 ? system : PIPELINE_STEP_SYSTEM },
     { role: "user", content: user },
   ];
 }

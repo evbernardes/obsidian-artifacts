@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildStepMessages, parseRunRecord, stepFileText, type RunRecord } from "../src/core/pipeline";
+import { buildStepMessages, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
 import type { PipelineStep } from "../src/core/template";
 
 const steps: PipelineStep[] = [
@@ -72,10 +72,21 @@ describe("stepFileText", () => {
 });
 
 describe("buildStepMessages", () => {
+  it("sends the pipeline system prompt, not the generation one, for a step that is not last", () => {
+    const messages = buildStepMessages("You are a helpful assistant.", "A page about knots.", steps, [], 0);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toEqual({ role: "system", content: PIPELINE_STEP_SYSTEM });
+    expect(messages[0].content).not.toContain("HTML document");
+  });
+
+  it("keeps the given system prompt for the last step, which must return the page", () => {
+    const messages = buildStepMessages("You are a helpful assistant.", "A page about knots.", steps, ["a", "b"], 2);
+    expect(messages[0]).toEqual({ role: "system", content: "You are a helpful assistant." });
+  });
+
   it("sends only the system prompt and one user message for step 0", () => {
     const messages = buildStepMessages("You are a helpful assistant.", "A page about knots.", steps, [], 0);
     expect(messages).toHaveLength(2);
-    expect(messages[0]).toEqual({ role: "system", content: "You are a helpful assistant." });
     expect(messages[1].role).toBe("user");
     expect(messages[1].content).toContain("A page about knots.");
     expect(messages[1].content).toContain("## Step 1 of 3: Gather requirements");
