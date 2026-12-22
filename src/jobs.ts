@@ -175,9 +175,11 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
     const messages = buildStepMessages(system, requestPrompt, run.steps, outputs, i);
     const started = Date.now();
     let content: string;
+    let thinking = "";
     try {
       const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
       content = result.content;
+      thinking = result.reasoning;
       totalSeconds += result.seconds;
     } catch (error) {
       step.status = "failed";
@@ -201,14 +203,14 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
         step.status = "failed";
         step.error = "the last step must return the page";
         run.error = step.error;
-        await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content));
+        await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
         await plugin.store.writeRunRecord(runDir, run);
         throw new Error("the last step must return the page");
       }
       html = page;
     }
 
-    await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content));
+    await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
     run.current = i + 1;
     record.pipeline!.current = i + 1;
     await plugin.store.writeRunRecord(runDir, run);

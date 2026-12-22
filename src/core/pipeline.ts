@@ -41,10 +41,11 @@ export function parseRunRecord(text: string): RunRecord {
   return record;
 }
 
-/** The step file as it lies on disk: header with the prompt and request, then the output when the step is done. */
-export function stepFileText(step: PipelineStep, index: number, request: string, output?: string): string {
+/** The step file as it lies on disk: header with the prompt and request, the model's thinking when there is one, then the output. Thinking stays above Output, so a resume reads only the output. */
+export function stepFileText(step: PipelineStep, index: number, request: string, output?: string, thinking?: string): string {
   const header = `# Step ${index + 1} · ${step.name}\n\n${step.prompt}\n\nRequest: ${request}\n`;
-  return output === undefined ? header : `${header}\n## Output\n\n${output}\n`;
+  const think = thinking ? `\n## Thinking\n\n${thinking}\n` : "";
+  return output === undefined ? `${header}${think}` : `${header}${think}\n## Output\n\n${output}\n`;
 }
 
 /**

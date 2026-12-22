@@ -56,6 +56,19 @@ describe("stepFileText", () => {
     expect(text).toContain("# Step 1 · Gather requirements");
     expect(text).toContain("## Output\n\nThe page needs a search box.\n");
   });
+
+  it("keeps the thinking above the output, so a resume reads only the output", () => {
+    const text = stepFileText(steps[0], 0, "Generated from Reading list", "The page needs a search box.", "Let me think…");
+    expect(text).toContain("## Thinking\n\nLet me think…\n");
+    expect(text.indexOf("## Thinking")).toBeLessThan(text.indexOf("## Output"));
+    const marker = "\n## Output\n\n";
+    expect(text.slice(text.indexOf(marker) + marker.length).replace(/\n$/, "")).toBe("The page needs a search box.");
+  });
+
+  it("omits the thinking section when there is none", () => {
+    expect(stepFileText(steps[0], 0, "req", "out")).not.toContain("## Thinking");
+    expect(stepFileText(steps[0], 0, "req", "out", "")).not.toContain("## Thinking");
+  });
 });
 
 describe("buildStepMessages", () => {
