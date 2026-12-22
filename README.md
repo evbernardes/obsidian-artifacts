@@ -104,9 +104,20 @@ An option can be a mapping with `name`, `text` and `when` instead of a plain nam
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
-A template can define a `pipeline`: a list of at least two steps, each with a `name` and a `prompt`. The build then runs as sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page.
+A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page.
+
+Pipelines are saved in the settings under **Pipelines**, one of them marked as the default (a fresh install gets the shipped **Standard** pipeline, plan → content → page, as the default). A template picks its pipeline in the `pipeline` key:
+
+- absent, or `default`: the default pipeline from the settings;
+- `none`: a single generate request, no pipeline;
+- any other name: that saved pipeline;
+- a list of steps: a custom pipeline only for this template — the editor's Pipeline tab can save it as a reusable pipeline.
 
 ```yaml
+pipeline: Standard   # the default pipeline
+# or a named one:
+pipeline: Paper pipeline
+# or the template's own steps (at least two, each with a name and a prompt):
 pipeline:
   - name: Gather requirements
     prompt: Collect everything the page must contain.

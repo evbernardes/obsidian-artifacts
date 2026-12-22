@@ -1,8 +1,9 @@
-import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting } from "obsidian";
+import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting, setIcon } from "obsidian";
 import { chat, checkConnection, checkEfforts, type Connection, listModelInfo, type ModelInfo, setEffort } from "../core/connection";
+import type { PipelineStepText } from "../core/template";
 import type ArtifactsPlugin from "../main";
 import type { Sharing } from "../share";
-import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, newConnection } from "../settings";
+import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, type PipelineDef, newConnection } from "../settings";
 import { fillEfforts } from "./effort";
 import { ModelInfoModal } from "./modelInfo";
 import { errorMessage } from "./progress";
@@ -72,7 +73,100 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     this.prompt(containerEl, "Chat", "chatPrompt", DEFAULT_CHAT_PROMPT);
 
     this.customMessages(containerEl);
+    this.pipelines(containerEl);
     containerEl.scrollTop = scroll;
+  }
+
+  /** Reusable build pipelines: the default, then one box per pipeline with its steps. */
+  private pipelines(el: HTMLElement) {
+    const settings = this.plugin.settings;
+    const save = () => void this.plugin.saveSettings();
+    new Setting(el).setName("Pipelines").setHeading();
+    new Setting(el).setName("Default pipeline").addDropdown((d) => {
+      d.addOption("", "— none —");
+      for (const p of settings.pipelines) d.addOption(p.name, p.name);
+      d.setValue(settings.defaultPipeline).onChange((v) => {
+        settings.defaultPipeline = v;
+        save();
+      });
+    });
+    for (const p of settings.pipelines) this.pipelineBox(el, p);
+    el.createEl("button", { cls: "artifacts-add", text: "+ Pipeline" }).addEventListener("click", () => {
+      settings.pipelines.push({ name: `Pipeline ${settings.pipelines.length + 1}`, steps: [] });
+      save();
+      this.display();
+    });
+  }
+
+  /** One saved pipeline: rename, reorder and edit its steps, or delete it. */
+  private pipelineBox(el: HTMLElement, p: PipelineDef) {
+    const settings = this.plugin.settings;
+    const save = () => void this.plugin.saveSettings();
+    const box = el.createDiv("artifacts-connection");
+    const head = new Setting(box).setName(p.name + (settings.defaultPipeline === p.name ? " (default)" : "")).setHeading();
+    head.addExtraButton((b) =>
+      b.setIcon("trash").setTooltip("Delete").onClick(() => {
+        settings.pipelines = settings.pipelines.filter((x) => x !== p);
+        if (settings.defaultPipeline === p.name) settings.defaultPipeline = "";
+        save();
+        this.display();
+      }),
+    );
+    new Setting(box).setName("Name").addText((t) =>
+      t.setPlaceholder("Name").setValue(p.name).onChange((v) => {
+        const name = v.trim();
+        if (!name || name === p.name) return;
+        if (settings.defaultPipeline === p.name) settings.defaultPipeline = name;
+        p.name = name;
+        save();
+      }),
+    );
+    const list = box.createDiv();
+    const stepRow = (s: PipelineStepText, i: number) => {
+      const div = list.createDiv("artifacts-custom-row");
+      const name = div.createEl("input", { type: "text", attr: { placeholder: "Step name" } });
+      const prompt = div.createEl("textarea", { attr: { placeholder: "Step prompt", rows: "2" } });
+      name.value = s.name;
+      prompt.value = s.prompt;
+      name.addEventListener("input", () => {
+        s.name = name.value;
+        save();
+      });
+      prompt.addEventListener("input", () => {
+        s.prompt = prompt.value;
+        save();
+      });
+      const buttons = div.createEl("span");
+      const icon = (iconName: string, label: string, onClick: () => void, disabled = false) => {
+        const b = buttons.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+        setIcon(b, iconName);
+        b.disabled = disabled;
+        b.addEventListener("click", onClick);
+      };
+      icon("arrow-up", "Move up", () => {
+        p.steps.splice(i, 1);
+        p.steps.splice(i - 1, 0, s);
+        save();
+        this.display();
+      }, i === 0);
+      icon("arrow-down", "Move down", () => {
+        p.steps.splice(i, 1);
+        p.steps.splice(i + 1, 0, s);
+        save();
+        this.display();
+      }, i === p.steps.length - 1);
+      icon("trash-2", "Remove", () => {
+        p.steps.splice(i, 1);
+        save();
+        this.display();
+      });
+    };
+    p.steps.forEach((s, i) => stepRow(s, i));
+    box.createEl("button", { cls: "artifacts-add", text: "+ Step" }).addEventListener("click", () => {
+      p.steps.push({ name: `Step ${p.steps.length + 1}`, prompt: "" });
+      save();
+      this.display();
+    });
   }
 
   /** Reusable chat messages: name and text rows, as the form's custom rows. */

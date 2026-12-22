@@ -98,7 +98,7 @@ export class TemplateEditorModal extends Modal {
 
     this.details(panels[0]);
     this.fieldList(panels[1]);
-    this.pipelineList(panels[2]);
+    this.pipelinePanel(panels[2]);
     const body = this.textarea(panels[3], "Prompt", this.body, (v) => (this.body = v));
     body.addClass("artifacts-body-text");
     show(this.tab);
@@ -325,7 +325,28 @@ export class TemplateEditorModal extends Modal {
     return Array.isArray(raw) ? (raw.filter((s) => typeof s === "object" && s !== null) as Props[]) : [];
   }
 
-  private pipelineList(panel: HTMLElement) {
+  /** The Pipeline tab: which pipeline this template uses; the step editor when it is custom. */
+  private pipelinePanel(panel: HTMLElement) {
+    const settings = this.plugin.settings;
+    const raw = this.props.pipeline;
+    const select = this.wrap(panel, "Pipeline").createEl("select", { cls: "dropdown" });
+    const option = (value: string, label: string) => select.createEl("option", { text: label, value });
+    option("default", settings.defaultPipeline ? `Default (${settings.defaultPipeline})` : "Default (none set)");
+    option("none", "No pipeline");
+    for (const p of settings.pipelines) option(p.name, p.name);
+    option("custom", "Custom (this template only)");
+    if (typeof raw === "string" && raw && !["none", "default"].includes(raw) && !settings.pipelines.some((p) => p.name === raw)) {
+      option(raw, `${raw} (not in the settings)`);
+    }
+    select.value = Array.isArray(raw) ? "custom" : raw === undefined || raw === null || raw === "" ? "default" : String(raw);
+    select.addEventListener("change", () => {
+      if (select.value === "custom") {
+        if (!Array.isArray(this.props.pipeline)) this.props.pipeline = [];
+      } else set(this.props, "pipeline", select.value);
+      this.render();
+    });
+    if (select.value !== "custom") return;
+
     const steps = this.pipelineSteps();
     steps.forEach((step, i) => this.pipelineRow(panel, step, i));
     panel.createEl("button", { cls: "artifacts-add", text: "+ Step" }).addEventListener("click", () => {
@@ -334,6 +355,25 @@ export class TemplateEditorModal extends Modal {
       this.opened.add(step);
       this.render();
     });
+    panel.createEl("button", { cls: "artifacts-add", text: "Save as reusable pipeline" }).addEventListener("click", () => void this.savePipeline());
+  }
+
+  /** Copies this template's own steps into the settings' pipeline list, keeping the template custom. */
+  private async savePipeline() {
+    const steps = this.pipelineSteps().map((s) => ({ name: text(s.name).trim(), prompt: text(s.prompt).trim() }));
+    if (steps.length < 2 || steps.some((s) => !s.name || !s.prompt)) {
+      this.fail("A reusable pipeline needs at least 2 steps, each with a name and a prompt");
+      return;
+    }
+    const name = await askText(this.app, "Save pipeline as", "", "Save");
+    if (!name) return;
+    const settings = this.plugin.settings;
+    const existing = settings.pipelines.find((p) => p.name === name);
+    if (existing) {
+      if (!(await confirm(this.app, `Replace the saved pipeline "${name}"?`, "Replace"))) return;
+      existing.steps = steps;
+    } else settings.pipelines.push({ name, steps });
+    await this.plugin.saveSettings();
   }
 
   private pipelineRow(panel: HTMLElement, step: Props, i: number) {
@@ -382,7 +422,7 @@ export class TemplateEditorModal extends Modal {
   private async save() {
     const content = this.compose();
     try {
-      parseTemplate(this.file.path, this.props, this.body);
+      parseTemplate(this.file.path, this.props, this.body, this.plugin.settings);
       if (content !== this.saved) {
         if ((await this.app.vault.read(this.file)) !== this.original) throw new Error("The note changed since it was opened");
         // a changed name renames the note too

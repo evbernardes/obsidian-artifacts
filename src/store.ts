@@ -74,7 +74,7 @@ export class Store {
     for (const file of this.templateFiles()) {
       try {
         const { frontmatter, body } = splitNote(await this.app.vault.cachedRead(file));
-        listing.templates.push(parseTemplate(file.path, frontmatter, body));
+        listing.templates.push(parseTemplate(file.path, frontmatter, body, this.settings()));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         listing.broken.push(error instanceof TemplateError ? error : new TemplateError(file.path, [`YAML: ${message}`]));

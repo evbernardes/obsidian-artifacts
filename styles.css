@@ -29,6 +29,7 @@
 .artifacts-check { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); font-size: var(--font-ui-small); cursor: pointer; }
 .artifacts-check input { margin-top: 2px; }
 .artifacts-custom-row { display: grid; grid-template-columns: minmax(100px, 0.8fr) minmax(150px, 1.6fr) auto; gap: 6px; margin-bottom: 6px; }
+.artifacts-custom-row textarea { width: 100%; resize: vertical; }
 .artifacts-add { margin-top: 4px; }
 .artifacts-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 1px dashed var(--background-modifier-border); border-radius: var(--radius-s); }
 .artifacts-file-status { font-size: var(--font-ui-small); overflow-wrap: anywhere; }
