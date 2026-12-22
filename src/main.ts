@@ -95,7 +95,7 @@ export default class ArtifactsPlugin extends Plugin {
     const data = `${this.manifest.dir}/data.json`;
     const backup = `${data}.bak-${new Date().toISOString().slice(0, 10)}`;
     const { adapter } = this.app.vault;
-    if (!(await adapter.exists(backup))) await adapter.copy(data, backup);
+    if ((await adapter.exists(data)) && !(await adapter.exists(backup))) await adapter.copy(data, backup);
     await this.saveSettings();
     for (const note of notes) this.notify(note.replace("<backup>", backup));
   }

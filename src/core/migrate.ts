@@ -1,10 +1,14 @@
 // Brings settings saved by an earlier version to the current shape.
-import { OLD_UPDATE_PROMPT } from "../settings";
+import { OLD_UPDATE_PROMPT, STANDARD_PIPELINE } from "../settings";
 
 /** `settings` is `raw` itself when nothing changed; "<backup>" in a note is the caller's to fill. */
 export function migrateSettings(raw: Record<string, unknown>): { settings: Record<string, unknown>; notes: string[] } {
   let settings = raw;
   const notes: string[] = [];
+  if (!("pipelines" in settings)) {
+    settings = { ...settings, pipelines: [STANDARD_PIPELINE], defaultPipeline: STANDARD_PIPELINE.name };
+    notes.push(`Added the shipped "${STANDARD_PIPELINE.name}" pipeline and set it as the default`);
+  }
   if ("updatePrompt" in settings) {
     const { updatePrompt, ...rest } = settings;
     if (updatePrompt !== OLD_UPDATE_PROMPT) notes.push("Your update instructions don't fit the chat and were replaced; the old text is in <backup>");
