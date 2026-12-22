@@ -3,6 +3,7 @@ import { type App, getFrontMatterInfo, normalizePath, parseYaml, stringifyYaml, 
 import { chatLog, type Draft, parseDraft, type Turn } from "./core/chat";
 import { type ArtifactMeta, type ArtifactVersion, type NewArtifact, nextVersion, readVersions, safeName, uniqueName, versionFile } from "./core/artifact";
 import { type PageState, parseState, stateText } from "./core/pageState";
+import { parseRunRecord, type RunRecord } from "./core/pipeline";
 import { type ArtifactTemplate, type FormValues, parseTemplate, TemplateError } from "./core/template";
 import type { ArtifactsSettings } from "./settings";
 import explorerTemplate from "../templates/Interactive explorer.md";
@@ -320,23 +321,74 @@ export class Store {
     if (await this.app.vault.adapter.exists(folder)) await this.app.vault.adapter.rmdir(folder, true);
   }
 
-  async createArtifact(spec: NewArtifact): Promise<TFile> {
+  /** Creates the artifact's folder and note with no versions yet; the artifact stays out of the pane until v1 lands. */
+  async beginArtifact(spec: Omit<NewArtifact, "html" | "connection" | "model" | "seconds">): Promise<{ folder: string; notePath: string }> {
     await this.ensureFolder(this.artifactsFolder);
     const name = uniqueName(spec.name, (n) => !!this.app.vault.getAbstractFileByPath(`${this.artifactsFolder}/${n}`));
     const folder = `${this.artifactsFolder}/${name}`;
     await this.app.vault.createFolder(folder);
-    await this.app.vault.create(`${folder}/${versionFile(1)}`, spec.html);
 
     const now = new Date().toISOString();
-    const version: ArtifactVersion = { version: 1, file: versionFile(1), created: now, request: spec.request };
-    if (spec.connection) version.connection = spec.connection;
-    if (spec.model) version.model = spec.model;
-    if (spec.seconds !== undefined) version.seconds = Math.round(spec.seconds);
-
-    const frontmatter: Record<string, unknown> = { artifact: 1, template: spec.template, source: spec.source, created: now, versions: [version] };
+    const frontmatter: Record<string, unknown> = { artifact: 1, template: spec.template, source: spec.source, created: now, versions: [] };
     if (spec.values) frontmatter.values = spec.values;
     const body = spec.prompt ? `\n## Prompt\n\n\`\`\`\`text\n${spec.prompt.trim()}\n\`\`\`\`\n` : "";
-    return this.app.vault.create(`${folder}/${name}.md`, `---\n${stringifyYaml(frontmatter)}---\n${body}`);
+    const note = await this.app.vault.create(`${folder}/${name}.md`, `---\n${stringifyYaml(frontmatter)}---\n${body}`);
+    return { folder, notePath: note.path };
+  }
+
+  /** Writes v1.html and pushes the first version into the note's frontmatter. */
+  async finishArtifact(folder: string, notePath: string, html: string, info: { request: string; connection?: string; model?: string; seconds?: number }): Promise<TFile> {
+    await this.app.vault.create(`${folder}/${versionFile(1)}`, html);
+    const note = this.app.vault.getFileByPath(notePath);
+    if (!note) throw new Error(`${notePath} is missing`);
+    const now = new Date().toISOString();
+    const version: ArtifactVersion = { version: 1, file: versionFile(1), created: now, request: info.request };
+    if (info.connection) version.connection = info.connection;
+    if (info.model) version.model = info.model;
+    if (info.seconds !== undefined) version.seconds = Math.round(info.seconds);
+    await this.app.fileManager.processFrontMatter(note, (fm) => {
+      fm.versions = [version];
+    });
+    return note;
+  }
+
+  async createArtifact(spec: NewArtifact): Promise<TFile> {
+    const { folder, notePath } = await this.beginArtifact(spec);
+    return this.finishArtifact(folder, notePath, spec.html, {
+      request: spec.request,
+      connection: spec.connection,
+      model: spec.model,
+      seconds: spec.seconds,
+    });
+  }
+
+  // Pipeline runs: .run/<jobId>/ with run.json and one file per step
+
+  /** The hidden companion folder of a pipeline run inside the artifact's folder. */
+  runDir(folder: string, jobId: string): string {
+    return `${folder}/.run/${jobId}`;
+  }
+
+  async writeRunRecord(dir: string, record: RunRecord): Promise<void> {
+    await this.write(`${dir}/run.json`, JSON.stringify(record, null, 1));
+  }
+
+  async readRunRecord(dir: string): Promise<RunRecord> {
+    const path = `${dir}/run.json`;
+    if (!(await this.app.vault.adapter.exists(path))) throw new Error(`${path} is missing`);
+    try {
+      return parseRunRecord(await this.app.vault.adapter.read(path));
+    } catch (error) {
+      throw new Error(`run.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async writeStepFile(dir: string, file: string, text: string): Promise<void> {
+    await this.write(`${dir}/${file}`, text);
+  }
+
+  async readStepFile(dir: string, file: string): Promise<string> {
+    return this.app.vault.adapter.read(`${dir}/${file}`);
   }
 
   /** Renames the note, and its folder when that carries the same name; returns the note's new path. */
