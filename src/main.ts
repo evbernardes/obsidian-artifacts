@@ -175,6 +175,48 @@ export default class ArtifactsPlugin extends Plugin {
     const ready = await preflight(this);
     if (!ready) return;
     const system = template.system || this.settings.generationPrompt;
+
+    if (template.pipeline) {
+      // A pipeline build: create the artifact shell now, the steps fill it in.
+      const shell = await this.store.beginArtifact({
+        name: form.name,
+        template: template.name,
+        source: "template",
+        request: `Generated from ${template.name}`,
+        values: form.values,
+        prompt: form.savedPrompt,
+      });
+      const job = await this.jobs.start(
+        {
+          kind: "generate",
+          title: form.name,
+          connectionId: ready.connection.id,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: form.prompt },
+          ],
+          create: {
+            name: form.name,
+            template: template.name,
+            source: "template",
+            request: `Generated from ${template.name}`,
+            values: form.values,
+            prompt: form.savedPrompt,
+          },
+          pipeline: {
+            folder: shell.folder,
+            notePath: shell.notePath,
+            steps: template.pipeline.map((s) => ({ name: s.name, prompt: s.prompt, file: s.file })),
+            current: 0,
+          },
+        },
+        ready,
+      );
+      new JobModal(this, job.record.id).open();
+      this.forms.delete(template.path);
+      return;
+    }
+
     const job = await this.jobs.start(
       {
         kind: "generate",

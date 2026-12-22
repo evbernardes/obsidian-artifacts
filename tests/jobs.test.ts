@@ -30,4 +30,30 @@ describe("jobs", () => {
   it("makes new ids", () => {
     expect(new Set(Array.from({ length: 100 }, newJobId)).size).toBe(100);
   });
+
+  it("round-trips a pipeline generate record through JSON", () => {
+    const withPipeline: JobRecord = {
+      ...record("p1", "here", "running"),
+      create: { name: "Test", template: "T", source: "template", request: "Generated from T" },
+      pipeline: {
+        folder: "Artifacts/Test",
+        notePath: "Artifacts/Test/Test.md",
+        steps: [
+          { name: "Gather", prompt: "Collect requirements.", file: "step-1-gather.md" },
+          { name: "Build", prompt: "Make the page.", file: "step-2-build.md" },
+        ],
+        current: 1,
+      },
+    };
+    const parsed = JSON.parse(JSON.stringify(withPipeline)) as JobRecord;
+    expect(parsed.pipeline?.current).toBe(1);
+    expect(parsed.pipeline?.steps).toHaveLength(2);
+    expect(parsed.pipeline?.steps[0].prompt).toBe("Collect requirements.");
+    expect(parsed.pipeline?.folder).toBe("Artifacts/Test");
+  });
+
+  it("leaves pipeline absent on a plain generate record", () => {
+    const parsed = JSON.parse(JSON.stringify(record("p2", "here", "running"))) as JobRecord;
+    expect(parsed.pipeline).toBeUndefined();
+  });
 });

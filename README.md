@@ -104,7 +104,7 @@ An option can be a mapping with `name`, `text` and `when` instead of a plain nam
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
-A template can define a `pipeline`: a list of at least two steps, each with a `name` and a `prompt`. The build then runs as sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page. Each step's reply is kept in a step file under the artifact's `.run/` folder, so a failed run resumes where it stopped.
+A template can define a `pipeline`: a list of at least two steps, each with a `name` and a `prompt`. The build then runs as sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. The last step must return the whole page.
 
 ```yaml
 pipeline:
@@ -113,6 +113,8 @@ pipeline:
   - name: Build
     prompt: Produce the whole page in one ```html block.
 ```
+
+Each run keeps its files in a hidden `.run/<job-id>/` folder inside the artifact's folder: `run.json` records the steps and their status, and one `step-<n>-<name>.md` file per step holds the step's prompt and, once done, the model's reply under an **Output** heading. All step files appear when the run starts, so you can watch the build progress. Enable "show hidden files" in Obsidian's settings to see the `.run` folder. A failed or stopped run resumes where it left off: **Retry** skips the steps already done and continues from the failed one.
 
 The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copies it for use elsewhere.
 

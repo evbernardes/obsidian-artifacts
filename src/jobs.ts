@@ -4,7 +4,9 @@ import type { ArtifactMeta } from "./core/artifact";
 import { buildChatMessages, type Draft, type Turn } from "./core/chat";
 import { AbortedError, chat, type ChatMessage, effortOf } from "./core/connection";
 import { applyEdits, parseReply } from "./core/edits";
+import { extractHtml } from "./core/html";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
+import { buildStepMessages, stepFileText, type RunRecord } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
 import { preflight, type Ready } from "./ui/preflight";
 import { errorMessage, type HtmlReply, requestHtml } from "./ui/progress";
@@ -117,6 +119,112 @@ const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProg
 const runSummarize: JobHandler["run"] = async (plugin, job, ready, signal, onProgress) => {
   const result = await chat(ready.connection, ready.apiKey, job.record.messages, plugin.http(), { signal, onProgress });
   onProgress(result.content, result.reasoning);
+};
+
+/** A generate job with a pipeline: sequential step calls, each saved so a retry resumes where it stopped. */
+const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal, onProgress, check) => {
+  const { record } = job;
+  const pipeline = record.pipeline!;
+  const runDir = plugin.store.runDir(pipeline.folder, record.id);
+
+  // The run record on disk is the source of truth; create it on the first run.
+  let run: RunRecord;
+  try {
+    run = await plugin.store.readRunRecord(runDir);
+  } catch {
+    run = {
+      id: record.id,
+      template: record.create!.template,
+      source: record.create!.source,
+      request: record.create!.request,
+      created: new Date().toISOString(),
+      connectionId: record.connectionId,
+      steps: pipeline.steps.map((s) => ({ name: s.name, prompt: s.prompt, file: s.file, status: "pending" })),
+      current: 0,
+    };
+    for (const [i, step] of run.steps.entries()) {
+      await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request));
+    }
+    await plugin.store.writeRunRecord(runDir, run);
+  }
+
+  const system = record.messages.find((m) => m.role === "system")?.content ?? "";
+  const requestPrompt = record.messages.find((m) => m.role === "user")?.content ?? "";
+
+  // Outputs of steps already done (on a resume): read them back from their files.
+  const outputs: string[] = [];
+  for (let j = 0; j < run.current; j++) {
+    const text = await plugin.store.readStepFile(runDir, run.steps[j].file);
+    const marker = "\n## Output\n\n";
+    const at = text.indexOf(marker);
+    outputs.push(at >= 0 ? text.slice(at + marker.length).replace(/\n$/, "") : "");
+  }
+
+  let totalSeconds = 0;
+  let html = "";
+
+  for (let i = run.current; i < run.steps.length; i++) {
+    check();
+    const step = run.steps[i];
+    step.status = "running";
+    run.current = i;
+    record.pipeline!.current = i;
+    await plugin.store.writeRunRecord(runDir, run);
+    job.note = `Step ${i + 1} of ${run.steps.length}: ${step.name}`;
+
+    const messages = buildStepMessages(system, requestPrompt, run.steps, outputs, i);
+    const started = Date.now();
+    let content: string;
+    try {
+      const result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
+      content = result.content;
+      totalSeconds += result.seconds;
+    } catch (error) {
+      step.status = "failed";
+      step.error = errorMessage(error);
+      step.seconds = (Date.now() - started) / 1000;
+      run.error = step.error;
+      await plugin.store.writeRunRecord(runDir, run);
+      throw error;
+    }
+    check();
+
+    const seconds = (Date.now() - started) / 1000;
+    step.status = "done";
+    step.seconds = Math.round(seconds);
+    outputs.push(content);
+
+    if (i === run.steps.length - 1) {
+      // The last step must return the whole page.
+      const { html: page, problem } = extractHtml(content);
+      if (!page || !/<html|<!doctype/i.test(page)) {
+        step.status = "failed";
+        step.error = "the last step must return the page";
+        run.error = step.error;
+        await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content));
+        await plugin.store.writeRunRecord(runDir, run);
+        throw new Error("the last step must return the page");
+      }
+      html = page;
+    }
+
+    await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content));
+    run.current = i + 1;
+    record.pipeline!.current = i + 1;
+    await plugin.store.writeRunRecord(runDir, run);
+  }
+
+  run.finished = new Date().toISOString();
+  await plugin.store.writeRunRecord(runDir, run);
+  check();
+
+  const note = await plugin.store.finishArtifact(pipeline.folder, pipeline.notePath, html, {
+    request: record.create!.request,
+    connection: ready.connection.name,
+    model: ready.connection.model,
+    seconds: totalSeconds,
+  });
+  plugin.jobReady(record.title, note.path);
 };
 
 const HANDLERS: Record<JobKind, JobHandler> = {
@@ -297,7 +405,8 @@ export class JobManager extends Events {
     try {
       check();
       let shown = 0;
-      await HANDLERS[record.kind].run(this.plugin, job, ready, controller.signal, (content, reasoning) => {
+      const handler = record.kind === "generate" && record.pipeline ? { run: runPipelineGenerate } : HANDLERS[record.kind];
+      await handler.run(this.plugin, job, ready, controller.signal, (content, reasoning) => {
         job.content = content;
         job.reasoning = reasoning;
         if (Date.now() - shown < 1000) return;
