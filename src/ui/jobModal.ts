@@ -1,10 +1,12 @@
 // The window on a background job: what it received, and what can be done with it.
 import { type EventRef, Modal } from "obsidian";
+import type { JobRecord } from "../core/jobs";
 import type ArtifactsPlugin from "../main";
 import { ProgressBox } from "./progress";
 
 export class JobModal extends Modal {
   private progress!: ProgressBox;
+  private stepsEl!: HTMLElement;
   private footer!: HTMLElement;
   private shownStatus = "";
   private ref: EventRef | null = null;
@@ -21,6 +23,7 @@ export class JobModal extends Modal {
     this.setTitle(this.title);
     this.plugin.jobWindows.add(this.title);
     this.progress = new ProgressBox(this.contentEl);
+    this.stepsEl = this.contentEl.createDiv("artifacts-job-steps");
     this.footer = this.contentEl.createDiv("artifacts-footer");
     this.ref = this.plugin.jobs.on("change", () => this.update());
     this.timer = window.setInterval(() => this.update(), 1000);
@@ -37,6 +40,7 @@ export class JobModal extends Modal {
     const running = status === "running";
     // a finished reply is drawn once, so reading its output isn't interrupted
     if (running || status !== this.shownStatus) this.progress.follow(job);
+    this.updateSteps(job.record);
     if (status === this.shownStatus) return;
     this.shownStatus = status;
 
@@ -53,6 +57,25 @@ export class JobModal extends Modal {
       button("Dismiss", () => void this.plugin.jobs.dismiss(this.jobId));
     }
     button("Close", () => this.close());
+  }
+
+  /** The pipeline steps with their status, when the job has one. */
+  private updateSteps(record: JobRecord) {
+    this.stepsEl.empty();
+    const pipeline = record.pipeline;
+    if (!pipeline) return;
+    const { steps, current } = pipeline;
+    for (const [i, step] of steps.entries()) {
+      const row = this.stepsEl.createDiv("artifacts-job-step");
+      let label: string;
+      if (i < current) label = "done";
+      else if (i > current) label = "pending";
+      else if (record.status === "running") label = "running";
+      else if (record.status === "failed") label = "failed";
+      else label = "pending";
+      row.createSpan({ text: `${i + 1}. ${step.name}` });
+      row.createSpan({ cls: `artifacts-step-${label}`, text: label });
+    }
   }
 
   onClose() {

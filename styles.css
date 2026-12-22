@@ -48,6 +48,12 @@
 .artifacts-progress summary { cursor: pointer; color: var(--text-muted); }
 .artifacts-output { max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: var(--font-smallest); background: var(--background-secondary); padding: 8px; border-radius: var(--radius-s); user-select: text; }
 .artifacts-reasoning { color: var(--text-faint); font-style: italic; }
+.artifacts-job-steps { margin: 8px 0; font-size: var(--font-ui-small); }
+.artifacts-job-step { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; color: var(--text-muted); }
+.artifacts-step-done { color: var(--text-success); }
+.artifacts-step-running { color: var(--text-accent); }
+.artifacts-step-failed { color: var(--text-error); }
+.artifacts-step-pending { color: var(--text-faint); }
 .artifacts-import-html { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); }
 
 /* Side pane */
