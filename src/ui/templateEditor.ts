@@ -9,7 +9,7 @@ import { errorMessage } from "./progress";
 /** Frontmatter as read: keys the form doesn't know are kept. */
 type Props = Record<string, unknown>;
 
-const TABS = ["Template", "Fields", "Prompt"];
+const TABS = ["Template", "Fields", "Pipeline", "Prompt"];
 
 function text(value: unknown): string {
   if (Array.isArray(value)) return value.join("\n");
@@ -98,7 +98,8 @@ export class TemplateEditorModal extends Modal {
 
     this.details(panels[0]);
     this.fieldList(panels[1]);
-    const body = this.textarea(panels[2], "Prompt", this.body, (v) => (this.body = v));
+    this.pipelineList(panels[2]);
+    const body = this.textarea(panels[3], "Prompt", this.body, (v) => (this.body = v));
     body.addClass("artifacts-body-text");
     show(this.tab);
     panelWrap.scrollTop = scroll;
@@ -316,6 +317,61 @@ export class TemplateEditorModal extends Modal {
     required.checked = field.required === true;
     required.addEventListener("change", () => set(field, "required", required.checked));
     check.createSpan({ text: "Required" });
+  }
+
+  /** The pipeline steps as the form edits them: mappings with name and prompt. */
+  private pipelineSteps(): Props[] {
+    const raw = this.props.pipeline;
+    return Array.isArray(raw) ? (raw.filter((s) => typeof s === "object" && s !== null) as Props[]) : [];
+  }
+
+  private pipelineList(panel: HTMLElement) {
+    const steps = this.pipelineSteps();
+    steps.forEach((step, i) => this.pipelineRow(panel, step, i));
+    panel.createEl("button", { cls: "artifacts-add", text: "+ Step" }).addEventListener("click", () => {
+      const step: Props = { name: "", prompt: "" };
+      set(this.props, "pipeline", [...steps, step]);
+      this.opened.add(step);
+      this.render();
+    });
+  }
+
+  private pipelineRow(panel: HTMLElement, step: Props, i: number) {
+    const steps = this.pipelineSteps();
+    const row = panel.createEl("details", { cls: "artifacts-row" });
+    row.open = this.opened.has(step);
+    row.addEventListener("toggle", () => (row.open ? this.opened.add(step) : this.opened.delete(step)));
+
+    const summary = row.createEl("summary");
+    const title = summary.createSpan();
+    const retitle = () => title.setText(text(step.name) || `Step ${i + 1}`);
+    retitle();
+    const move = (to: number) => {
+      const list = [...steps];
+      list.splice(i, 1);
+      if (to >= 0) list.splice(to, 0, step);
+      set(this.props, "pipeline", list);
+      this.render();
+    };
+    const button = (icon: string, label: string, to: number, disabled = false) => {
+      const b = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+      setIcon(b, icon);
+      b.disabled = disabled;
+      b.addEventListener("click", (event) => {
+        event.preventDefault();
+        move(to);
+      });
+    };
+    button("arrow-up", "Move up", i - 1, i === 0);
+    button("arrow-down", "Move down", i + 1, i === steps.length - 1);
+    button("trash-2", "Remove", -1);
+
+    const grid = row.createDiv("artifacts-row-grid");
+    this.input(grid, "Name", text(step.name), (v) => {
+      set(step, "name", v);
+      retitle();
+    });
+    this.textarea(grid, "Prompt", text(step.prompt), (v) => set(step, "prompt", v));
   }
 
   private fail(message: string) {
