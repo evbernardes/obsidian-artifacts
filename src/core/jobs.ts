@@ -18,6 +18,8 @@ export interface JobRecord {
   messages: ChatMessage[];
   /** generate: everything createArtifact needs but the reply. */
   create?: Omit<NewArtifact, "html" | "connection" | "model" | "seconds">;
+  /** generate with a pipeline: the artifact shell, the steps and the one running now. */
+  pipeline?: { folder: string; notePath: string; steps: { name: string; prompt: string; file: string }[]; current: number };
   /** chat: the artifact note's path. */
   target?: string;
   error?: string;
