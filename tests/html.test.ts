@@ -34,6 +34,16 @@ describe("extractHtml", () => {
     expect(extractHtml(`Sure! ${doc} Enjoy`).html).toBe(doc);
   });
 
+  it("keeps the whole page when its script contains code fences or </html>", () => {
+    const page = '<!DOCTYPE html>\n<html><body><script>\nout.push("```sh");\nout.push("```");\nconst t = `\n```\n`;\nsave("</html>");\n</script></body></html>';
+    expect(extractHtml(`Here:\n\`\`\`html\n${page}\n\`\`\`\nDone.`).html).toBe(page);
+    expect(extractHtml(page).html).toBe(page);
+  });
+
+  it("refuses a page cut inside a script that contains a code fence", () => {
+    expect(extractHtml('```html\n<!DOCTYPE html>\n<html><script>\nout.push("```sh");\nout.push("').problem).toMatch(/before <\/html>/);
+  });
+
   it("says why when the document is cut off", () => {
     expect(extractHtml("```html\n<!DOCTYPE html><html><body>").problem).toMatch(/before <\/html>/);
     expect(extractHtml("No code here").problem).toMatch(/no HTML/);

@@ -8,21 +8,32 @@ export interface Extracted {
 }
 
 const FENCE = /```(?:html|htm)?[^\n]*\n([\s\S]*?)\n?```/gi;
+const DOCUMENT = /<!doctype html|<html[\s>]/i;
+
+const longest = (texts: string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a)).trim();
+
+/** The whole documents in the reply. A page's own script may contain ``` or "</html>", so a document ends at the </html> before a closing fence, else at the last one. */
+function documents(reply: string): string[] {
+  const found: string[] = [];
+  let rest = reply;
+  for (let start = rest.search(DOCUMENT); start >= 0; start = rest.search(DOCUMENT)) {
+    rest = rest.slice(start);
+    const fenced = /<\/html>\s*\n[ \t]*```[ \t]*(?:\r?\n|$)/i.exec(rest);
+    const end = fenced ? fenced.index : rest.toLowerCase().lastIndexOf("</html>");
+    if (end < 0) break;
+    found.push(rest.slice(0, end + "</html>".length));
+    rest = rest.slice(end + "</html>".length);
+  }
+  return found;
+}
 
 export function extractHtml(reply: string): Extracted {
-  const fenced = [...reply.matchAll(FENCE)].map((m) => m[1]).filter((x) => /<[a-z!]/i.test(x));
-  if (fenced.length) {
-    const html = fenced.reduce((a, b) => (b.length > a.length ? b : a)).trim();
-    return { html, problem: "" };
-  }
+  const whole = documents(reply);
+  if (whole.length) return { html: longest(whole), problem: "" };
+  if (DOCUMENT.test(reply)) return { html: null, problem: "the reply ends before </html>" };
 
-  const start = reply.search(/<!doctype html|<html[\s>]/i);
-  if (start >= 0) {
-    const rest = reply.slice(start);
-    const end = rest.search(/<\/html>/i);
-    if (end >= 0) return { html: rest.slice(0, end + "</html>".length).trim(), problem: "" };
-    return { html: null, problem: "the reply ends before </html>" };
-  }
+  const fenced = [...reply.matchAll(FENCE)].map((m) => m[1]).filter((x) => /<[a-z!]/i.test(x));
+  if (fenced.length) return { html: longest(fenced), problem: "" };
 
   if (/```html/i.test(reply)) return { html: null, problem: "the reply's code block is not closed" };
   return { html: null, problem: "the reply has no HTML document" };

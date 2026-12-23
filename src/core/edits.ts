@@ -81,8 +81,10 @@ export function parseReply(reply: string): ParsedReply {
     const { html } = extractHtml(reply);
     if (html && /<html|<!doctype/i.test(html)) {
       page = html;
-      const fence = [...reply.matchAll(/```[^\n]*\n([\s\S]*?)\n?```/g)].find((m) => m[1].trim() === html);
-      prose = reply.replace(fence?.[0] ?? html, () => "").trim();
+      const at = reply.indexOf(html);
+      const before = reply.slice(0, at).replace(/```[^\n]*\s*$/, "");
+      const after = reply.slice(at + html.length).replace(/^\s*```/, "");
+      prose = (before + after).trim();
     }
   }
   return { prose, edits, page };
