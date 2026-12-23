@@ -16,6 +16,8 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   /** The section tab shown; kept for the session. */
   private tab = 0;
   private fillDefaultPipeline = () => {};
+  /** The connection and pipeline boxes left open, so redrawing the tab keeps them. */
+  private opened = new Set<object>();
 
   constructor(app: App, private plugin: ArtifactsPlugin) {
     super(app, plugin);
@@ -49,6 +51,14 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     sections.forEach((s, i) => s.render(panels[i]));
     show(Math.min(this.tab, sections.length - 1));
     containerEl.scrollTop = scroll;
+  }
+
+  /** A box for a connection or a pipeline, folded unless it was left open. */
+  private box(parent: HTMLElement, item: object): HTMLDetailsElement {
+    const box = parent.createEl("details", { cls: "artifacts-connection" });
+    box.open = this.opened.has(item);
+    box.addEventListener("toggle", () => (box.open ? this.opened.add(item) : this.opened.delete(item)));
+    return box;
   }
 
   private general(el: HTMLElement, save: () => void) {
@@ -90,6 +100,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
       b.setButtonText("Add connection").onClick(() => {
         const conn = newConnection();
         settings.connections.push(conn);
+        this.opened.add(conn);
         if (!settings.defaultConnection) settings.defaultConnection = conn.id;
         save();
         this.display();
@@ -123,7 +134,9 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     });
     for (const p of settings.pipelines) this.pipelineBox(el, p);
     el.createEl("button", { cls: "artifacts-add", text: "+ Pipeline" }).addEventListener("click", () => {
-      settings.pipelines.push({ name: uniqueName("New pipeline", (n) => settings.pipelines.some((p) => p.name === n)), steps: [] });
+      const added: PipelineDef = { name: uniqueName("New pipeline", (n) => settings.pipelines.some((p) => p.name === n)), steps: [] };
+      settings.pipelines.push(added);
+      this.opened.add(added);
       save();
       this.display();
     });
@@ -137,7 +150,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
       this.fillDefaultPipeline();
       void this.plugin.saveSettings();
     };
-    const box = el.createEl("details", { cls: "artifacts-connection" });
+    const box = this.box(el, p);
     const summary = box.createEl("summary");
     const title = summary.createSpan();
     const retitle = () => title.setText(p.name + (settings.defaultPipeline === p.name ? " (default)" : "") + (pipelineReady(p.steps) ? "" : " · incomplete"));
@@ -242,7 +255,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     const row = (item: { name: string; text: string }) => {
       const div = list.createDiv("artifacts-custom-row");
       const name = div.createEl("input", { type: "text", attr: { placeholder: "Name" } });
-      const text = div.createEl("input", { type: "text", attr: { placeholder: "Text" } });
+      const text = div.createEl("textarea", { attr: { placeholder: "Text", rows: "2" } });
       name.value = item.name;
       text.value = item.text;
       name.addEventListener("input", () => {
@@ -323,10 +336,12 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     const { plugin } = this;
     const save = () => void plugin.saveSettings();
     const isDefault = plugin.defaultConnection()?.id === conn.id;
-    const box = parent.createEl("details", { cls: "artifacts-connection" });
+    const box = this.box(parent, conn);
 
     const summary = box.createEl("summary");
-    summary.createSpan({ text: conn.name + (isDefault ? " (default)" : "") });
+    const title = summary.createSpan();
+    const retitle = () => title.setText(conn.name + (isDefault ? " (default)" : ""));
+    retitle();
     const test = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Test" } });
     setIcon(test, "play");
     const del = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Delete" } });
@@ -365,6 +380,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     new Setting(box).setName("Name").addText((t) =>
       t.setValue(conn.name).onChange((v) => {
         conn.name = v.trim() || "Connection";
+        retitle();
         save();
       }),
     );
