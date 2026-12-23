@@ -1,5 +1,6 @@
 // A pipeline run: the record of a multi-step build, and the messages each step sends.
 import type { ChatMessage, ChatResult } from "./connection";
+import { changedPage, EDIT_FORMAT, parseReply } from "./edits";
 import { extractHtml } from "./html";
 import type { PipelineStep } from "./template";
 
@@ -85,22 +86,30 @@ export function replyProblem(finishReason: string | null, page: string | null, n
 export const PIPELINE_STEP_SYSTEM = `You are one step of a multi-step build pipeline that will produce a single-file web page.
 - Reply in plain Markdown only: no HTML, and nothing in an html code block.
 - Do the one thing this step asks for, using the request and the earlier steps' outputs below.
-- The last step of the pipeline assembles the page; your reply is only its input.`;
+- A later step assembles the page; your reply is only its input.`;
+
+/** The system prompt for a step that may change the page an earlier step built. */
+export const PIPELINE_EDIT_SYSTEM = `You correct a single-file HTML page that opens in a sandboxed frame inside Obsidian. The current page is at the end of the message.
+- Do what this step asks and keep everything else as it is.
+${EDIT_FORMAT}
+- When nothing needs to change, say so in one line.`;
 
 /**
  * The messages for step `i`: a system prompt, then one user message with the rendered
  * template prompt, this step's instruction, and each earlier step's output under its name.
- * `outputs` holds the reply text of steps 0..i-1, in order. Steps that may produce the page
- * (flagged `html`, and always the last one) get `system`, the generation instructions that
- * require the whole HTML document; every other step gets PIPELINE_STEP_SYSTEM, so it cannot
- * answer with the page.
+ * `outputs` holds the reply text of steps 0..i-1, in order, null for one that made or changed
+ * the page: `page` is the page as it is now, sent once. Steps that may produce the page (flagged
+ * `html`, and always the last one) get `system`, the generation instructions that require the
+ * whole HTML document, or PIPELINE_EDIT_SYSTEM once there is a page to change; every other step
+ * gets PIPELINE_STEP_SYSTEM, so it cannot answer with the page.
  */
-export function buildStepMessages(system: string, requestPrompt: string, steps: PipelineStep[], outputs: string[], i: number): ChatMessage[] {
+export function buildStepMessages(system: string, requestPrompt: string, steps: PipelineStep[], outputs: (string | null)[], i: number, page: string | null = null): ChatMessage[] {
   const step = steps[i];
-  const earlier = steps.slice(0, i).map((s, j) => `### ${s.name}\n\n${outputs[j]}`).join("\n\n");
-  const user = `${requestPrompt}\n\n## Step ${i + 1} of ${steps.length}: ${step.name}\n\n${step.prompt}${earlier ? `\n\n## Earlier steps\n\n${earlier}` : ""}\n`;
+  const earlier = steps.slice(0, i).flatMap((s, j) => (outputs[j] === null ? [] : [`### ${s.name}\n\n${outputs[j]}`])).join("\n\n");
+  const user = `${requestPrompt}\n\n## Step ${i + 1} of ${steps.length}: ${step.name}\n\n${step.prompt}${earlier ? `\n\n## Earlier steps\n\n${earlier}` : ""}${page === null ? "" : `\n\n## Current page\n\n\`\`\`html\n${page}\n\`\`\``}\n`;
+  const pageSystem = page === null ? system : PIPELINE_EDIT_SYSTEM;
   return [
-    { role: "system", content: step.html || i === steps.length - 1 ? system : PIPELINE_STEP_SYSTEM },
+    { role: "system", content: step.html || i === steps.length - 1 ? pageSystem : PIPELINE_STEP_SYSTEM },
     { role: "user", content: user },
   ];
 }
@@ -116,11 +125,11 @@ export interface RunIo {
 
 /** Runs the steps left, saving each as it ends, so a later call resumes at the one that failed. Returns the page. */
 export async function runSteps(run: RunRecord, system: string, requestPrompt: string, io: RunIo): Promise<string> {
-  const outputs: string[] = [];
+  const outputs: (string | null)[] = [];
   let page: string | null = null;
   for (const step of run.steps.slice(0, run.current)) {
-    outputs.push(stepOutput(await io.read(step.file), step));
     if (step.page) page = await io.read(step.page);
+    outputs.push(step.page ? null : stepOutput(await io.read(step.file), step));
   }
 
   for (let i = run.current; i < run.steps.length; i++) {
@@ -133,23 +142,44 @@ export async function runSteps(run: RunRecord, system: string, requestPrompt: st
     delete run.error;
     await io.save(run);
     try {
-      const result = await io.ask(buildStepMessages(system, requestPrompt, run.steps, outputs, i));
-      io.check();
-      if (result.usage) step.usage = result.usage;
-      if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
-      if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
-      await io.write(step.file, stepFileText(step, i, run.request, result.content, result.reasoning));
-
       const needsPage = last || !!step.html;
-      const made = needsPage ? extractHtml(result.content).html : null;
-      const problem = replyProblem(result.finishReason, made, needsPage, last);
-      if (problem) throw new Error(problem);
-      if (made) {
+      const messages = buildStepMessages(system, requestPrompt, run.steps, outputs, i, page);
+      delete step.usage;
+      const ask = async (messages: ChatMessage[], keep: string) => {
+        const result = await io.ask(messages);
+        io.check();
+        const { usage } = result;
+        if (usage) step.usage = { prompt: usage.prompt + (step.usage?.prompt ?? 0), completion: usage.completion + (step.usage?.completion ?? 0), reasoning: usage.reasoning + (step.usage?.reasoning ?? 0) };
+        if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
+        if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
+        await io.write(step.file, stepFileText(step, i, run.request, keep + result.content, result.reasoning));
+        return result;
+      };
+
+      const result = await ask(messages, "");
+      let made: string | null = null;
+      if (needsPage && page !== null) {
+        const cut = replyProblem(result.finishReason, null, false, last);
+        if (cut) throw new Error(cut);
+        const changed = await changedPage(page, parseReply(result.content), async (request) => {
+          const whole = await ask([...messages, { role: "assistant", content: result.content }, { role: "user", content: request }], `${result.content}\n\n---\n\n`);
+          const problem = replyProblem(whole.finishReason, null, false, last);
+          if (problem) throw new Error(problem);
+          return parseReply(whole.content);
+        });
+        // a reply that changes nothing keeps the page
+        made = changed.page ?? page;
+      } else {
+        if (needsPage) made = extractHtml(result.content).html;
+        const problem = replyProblem(result.finishReason, made, needsPage, last);
+        if (problem) throw new Error(problem);
+      }
+      if (made !== null) {
         page = made;
         step.page = step.file.replace(/\.md$/, ".html");
         await io.write(step.page, made);
       }
-      outputs.push(result.content);
+      outputs.push(made === null ? result.content : null);
     } catch (error) {
       step.status = "failed";
       step.seconds = Math.round((Date.now() - started) / 1000);

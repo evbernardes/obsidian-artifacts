@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage } from "../src/core/connection";
-import { buildStepMessages, newRunRecord, parseRunRecord, PIPELINE_STEP_SYSTEM, replyProblem, type RunIo, type RunRecord, runSteps, stepFileText, stepOutput } from "../src/core/pipeline";
+import { buildStepMessages, newRunRecord, parseRunRecord, PIPELINE_EDIT_SYSTEM, PIPELINE_STEP_SYSTEM, replyProblem, type RunIo, type RunRecord, runSteps, stepFileText, stepOutput } from "../src/core/pipeline";
 import type { PipelineStep } from "../src/core/template";
 
 const steps: PipelineStep[] = [
@@ -150,6 +150,27 @@ describe("runSteps", () => {
     await runSteps(start(), "sys", "req", h.io);
     expect(await runSteps(h.saved(), "sys", "req", h.io)).toBe(html("x"));
     expect(h.asked).toHaveLength(3);
+  });
+
+  const built: PipelineStep[] = [{ ...steps[0] }, { ...steps[1], html: true }, steps[2]];
+  const startBuilt = () => newRunRecord({ id: "a", template: "T", source: "template", request: "r", connectionId: "c" }, built);
+  const edit = (from: string, to: string) => `<<<<<<< SEARCH\n${from}\n=======\n${to}\n>>>>>>> REPLACE`;
+
+  it("applies a review step's edits to the built page, sent once", async () => {
+    const h = harness(["a", html("one"), edit("one", "two").replace("one", html("one").split("\n")[1]).replace("two", html("two").split("\n")[1])]);
+    expect(await runSteps(startBuilt(), "sys", "req", h.io)).toBe(html("two"));
+    const [system, user] = h.asked[2];
+    expect(system.content).toBe(PIPELINE_EDIT_SYSTEM);
+    expect(user.content.split("<body>one</body>")).toHaveLength(2);
+    expect(await runSteps(h.saved(), "sys", "req", h.io)).toBe(html("two"));
+  });
+
+  it("asks for the whole page when an edit doesn't fit, and keeps the page when nothing changes", async () => {
+    const h = harness(["a", html("one"), edit("missing", "x"), html("three")]);
+    expect(await runSteps(startBuilt(), "sys", "req", h.io)).toBe(html("three"));
+    expect(h.asked[3].at(-1)!.content).toContain("#1 (not found)");
+    const same = harness(["a", html("one"), "Nothing to fix."]);
+    expect(await runSteps(startBuilt(), "sys", "req", same.io)).toBe(html("one"));
   });
 
   it("fails a last step without a page, keeping its reply", async () => {

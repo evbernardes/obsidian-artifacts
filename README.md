@@ -104,7 +104,7 @@ An option can be a mapping with `name`, `text` and `when` instead of a plain nam
 
 Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for the extra rows added under **+ Field**. Optional note keys: `system` replaces the generation instructions for this template; `artifact-name` names new artifacts (it defaults to `{{title}}`).
 
-A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. A step not flagged `html` and not last is sent a pipeline system prompt (plain Markdown, no HTML), so it cannot answer with the page; the last step always gets the generation instructions, and it must return the whole page.
+A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. A step not flagged `html` and not last is sent a pipeline system prompt (plain Markdown, no HTML), so it cannot answer with the page.
 
 Pipelines are saved in the settings under **Pipelines**, one of them marked as the default. A fresh install gets the shipped pipelines: **Standard** (draft → build → review, the default), **Detailed** (plan → content → build → review) and **Direct** (build → review). A template picks its pipeline in the `pipeline` key:
 
@@ -125,10 +125,10 @@ pipeline:
     prompt: Produce the page in one ```html block.
     html: true        # may produce the HTML page; gets the generation instructions
   - name: Review and fix
-    prompt: Check every control, figure and formula; fix what is broken; return the corrected page.
+    prompt: Check every control, figure and formula; fix what is broken.
 ```
 
-A step flagged `html: true` (and always the last step) is sent the generation instructions instead of the plain-Markdown pipeline prompt, so a page can be built and then reviewed in a later step; the page saved is the one in the last step's reply. A step whose reply is cut off at the token limit fails instead of passing on half an answer.
+A step flagged `html: true` (and always the last step) is sent the generation instructions instead of the plain-Markdown pipeline prompt, so a page can be built and then reviewed in a later step. Once there is a page, such a step gets it and changes it with edit blocks, like the chat, or returns a whole new page; the page saved is the one the last step leaves. A step whose reply is cut off at the token limit fails instead of passing on half an answer.
 
 Each run keeps its files in a hidden `.run/<job-id>/` folder inside the artifact's folder: `run.json` records the steps and their status, and one `step-<n>-<name>.md` file per step holds the step's prompt and, once done, the model's reply under an **Output** heading. A step that makes the page also keeps it as `step-<n>-<name>.html`. Obsidian does not show folders starting with a dot: open `.run` from your file manager. A failed or stopped run resumes where it left off: **Retry** skips the steps already done and continues from the failed one.
 

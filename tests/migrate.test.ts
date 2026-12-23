@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { migrateSettings } from "../src/core/migrate";
-import { DEFAULT_PIPELINE, OLD_UPDATE_PROMPT, SHIPPED_PIPELINES } from "../src/settings";
-
-const standard = SHIPPED_PIPELINES.find((p) => p.name === "Standard")!;
+import { DEFAULT_PIPELINE, OLD_STEP_PROMPTS, OLD_UPDATE_PROMPT, SHIPPED_PIPELINES } from "../src/settings";
 
 describe("migrateSettings", () => {
   it("adds all shipped pipelines on first load, with Standard as the default", () => {
@@ -24,18 +22,18 @@ describe("migrateSettings", () => {
     expect(migrateSettings(raw).settings).toBe(raw);
   });
 
-  it("refreshes a pristine shipped pipeline and adds the missing shipped ones", () => {
-    const old = {
-      pipelines: [{ name: "Standard", steps: [{ name: "Plan", prompt: "p" }, { name: "Content", prompt: "c" }, { name: "Build the page", prompt: "b" }, { name: "Review and fix", prompt: "r" }] }],
-      defaultPipeline: "Standard",
-    };
-    const { settings, notes } = migrateSettings(old);
-    const names = (settings.pipelines as { name: string }[]).map((p) => p.name);
-    expect(names).toEqual(SHIPPED_PIPELINES.map((p) => p.name));
-    expect((settings.pipelines as typeof SHIPPED_PIPELINES).find((p) => p.name === "Standard")).toEqual(standard);
-    expect(settings.defaultPipeline).toBe("Standard");
-    expect(notes.some((n) => n.includes("Refreshed"))).toBe(true);
-    expect(notes.some((n) => n.includes("Detailed"))).toBe(true);
+  it("updates only the steps still using an old shipped prompt, wherever they are", () => {
+    const [[oldBuild, build], [oldReview, review]] = [...OLD_STEP_PROMPTS];
+    const raw = { pipelines: [{ name: "Mine", steps: [{ name: "Draft", prompt: "my own" }, { name: "B", prompt: oldBuild, html: true }, { name: "R", prompt: oldReview }] }], defaultPipeline: "Mine" };
+    const { settings, notes } = migrateSettings(raw);
+    expect(settings.pipelines).toEqual([{ name: "Mine", steps: [{ name: "Draft", prompt: "my own" }, { name: "B", prompt: build, html: true }, { name: "R", prompt: review }] }]);
+    expect(notes).toEqual([expect.stringMatching(/"Mine".*<backup>/)]);
+    expect(migrateSettings(settings).settings).toBe(settings);
+  });
+
+  it("does not bring back a deleted shipped pipeline", () => {
+    const raw = { pipelines: SHIPPED_PIPELINES.filter((p) => p.name !== "Direct"), defaultPipeline: "Standard" };
+    expect(migrateSettings(raw).settings).toBe(raw);
   });
 
   it("leaves a customised pipeline with a shipped name alone", () => {

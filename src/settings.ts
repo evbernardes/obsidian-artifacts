@@ -1,4 +1,5 @@
 import type { Connection } from "./core/connection";
+import { EDIT_FORMAT } from "./core/edits";
 import type { PipelineStepText } from "./core/template";
 
 /** A reusable chat message, picked by name in the composer. */
@@ -61,23 +62,36 @@ export const OLD_UPDATE_PROMPT = `You edit a single-file HTML page that opens in
 
 export const DEFAULT_CHAT_PROMPT = `You help change a single-file HTML page that opens in a sandboxed frame inside Obsidian. The current page is in the last message.
 - Answer questions and discuss in short plain prose. Change the page only when asked.
-- To change it, reply with edit blocks, as many as needed, each:
-\<<<<<<< SEARCH
-exact lines copied from the current page
-\=======
-the lines that replace them
-\>>>>>>> REPLACE
-- SEARCH must match the page exactly and only once: copy a few unique lines, not large parts.
-- Only when most of the page changes, reply instead with the whole page, from <!DOCTYPE html> to </html>, in one \`\`\`html code block.
+${EDIT_FORMAT}
 - Keep everything not asked for as it is.`;
 
 /** The build step's instruction, shared by the shipped pipelines. */
 const BUILD_PROMPT =
-  "Assemble the single-file HTML page from the earlier steps: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything from the checklist, and a complete document down to </html> — a script cut off mid-line installs no handlers. Keep the whole document under about 40k tokens: concise markup, no repeated boilerplate, so the reply is never cut off. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
+  "Build the single-file HTML page from the request and the earlier steps, if any: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything the request and the checklist ask for, and a complete document down to </html>. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
 
-/** The review step's instruction, shared by the shipped pipelines: static checks, then the corrected page. */
+/** The review step's instruction, shared by the shipped pipelines: static checks, answered with edits to the page. */
 const REVIEW_PROMPT =
-  "Review the built page against the request and the checklist. Check statically, in the code: the document is complete and ends with </html>; the <script> is not truncated mid-statement (a cut mid-line, like a lone out.push(, installs no handlers); every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder. Fix what you find. If the page is too big to return whole, shorten it (compress markup, trim prose) rather than letting the reply get cut off. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.";
+  "Review the current page against the request and the checklist, if there is one. Check statically, in the code: every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder; nothing asked for is missing. Fix what you find and leave the rest of the page as it is.";
+
+/** Step prompts shipped earlier, with what replaces them: a saved step still using one is brought up to date. */
+export const OLD_STEP_PROMPTS = new Map([
+  [
+    "Assemble the single-file HTML page from the earlier steps: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything from the checklist, and a complete document down to </html> — a script cut off mid-line installs no handlers. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+    BUILD_PROMPT,
+  ],
+  [
+    "Review the built page against the request and the checklist. Check statically, in the code: the document is complete and ends with </html>; the <script> is not truncated mid-statement (a cut mid-line, like a lone out.push(, installs no handlers); every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder. Fix what you find. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+    REVIEW_PROMPT,
+  ],
+  [
+    "Assemble the single-file HTML page from the earlier steps: inline CSS and JavaScript, every control wired to a working handler, figures as inline SVG, everything from the checklist, and a complete document down to </html> — a script cut off mid-line installs no handlers. Keep the whole document under about 40k tokens: concise markup, no repeated boilerplate, so the reply is never cut off. Reply with one complete HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+    BUILD_PROMPT,
+  ],
+  [
+    "Review the built page against the request and the checklist. Check statically, in the code: the document is complete and ends with </html>; the <script> is not truncated mid-statement (a cut mid-line, like a lone out.push(, installs no handlers); every button and control has a matching element and an attached listener; MathJax/LaTeX is loaded with the right config and delimiters; the layout holds at phone width; nothing is a placeholder. Fix what you find. If the page is too big to return whole, shorten it (compress markup, trim prose) rather than letting the reply get cut off. Then reply with the complete corrected HTML document, from <!DOCTYPE html> to </html>, in a single ```html code block, and nothing else.",
+    REVIEW_PROMPT,
+  ],
+]);
 
 /** The pipelines shipped with the plugin, added to the settings on first load. Standard is the default. */
 export const SHIPPED_PIPELINES: PipelineDef[] = [

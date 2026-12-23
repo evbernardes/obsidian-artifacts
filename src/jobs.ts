@@ -3,7 +3,7 @@ import { type EventRef, Events, normalizePath } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import { buildChatMessages, type Draft, type Turn } from "./core/chat";
 import { AbortedError, chat, type ChatMessage, effortOf } from "./core/connection";
-import { applyEdits, parseReply } from "./core/edits";
+import { changedPage, parseReply } from "./core/edits";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
 import { newRunRecord, runSteps, stepFileText } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
@@ -75,22 +75,11 @@ const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProg
   let edits: number | undefined;
   if (reply.edits.length) {
     const { meta, draft } = await chatTarget(plugin, record);
-    const applied = applyEdits(await plugin.store.draftPage(meta, draft), reply.edits);
-    if ("page" in applied) {
-      page = applied.page;
-      edits = reply.edits.length;
-    } else {
+    ({ page, edits } = await changedPage(await plugin.store.draftPage(meta, draft), reply, (request) => {
       check();
       job.note = "Edits didn't match, asking for the whole page…";
-      const failed = applied.failures.map((f) => `#${f.index + 1} (${f.reason})`).join(", ");
-      const retry = await ask([
-        ...record.messages,
-        { role: "assistant", content: reply.content },
-        { role: "user", content: `These edit blocks didn't apply: ${failed}. Reply with the whole updated page in one \`\`\`html code block.` },
-      ]);
-      if (!retry.page) throw new Error("No page in the reply");
-      page = retry.page;
-    }
+      return ask([...record.messages, { role: "assistant", content: reply.content }, { role: "user", content: request }]);
+    }));
   }
   check();
 

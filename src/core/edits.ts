@@ -1,6 +1,16 @@
 // The search/replace blocks a chat reply changes the page with.
 import { extractHtml } from "./html";
 
+/** How a model is told to change a page. */
+export const EDIT_FORMAT = `- To change it, reply with edit blocks, as many as needed, each:
+\<<<<<<< SEARCH
+exact lines copied from the current page
+\=======
+the lines that replace them
+\>>>>>>> REPLACE
+- SEARCH must match the page exactly and only once: copy a few unique lines, not large parts.
+- Only when most of the page changes, reply instead with the whole page, from <!DOCTYPE html> to </html>, in one \`\`\`html code block.`;
+
 export interface Edit {
   search: string;
   replace: string;
@@ -116,6 +126,17 @@ export function applyEdits(page: string, edits: Edit[]): { page: string } | { fa
     else page = result.page;
   });
   return failures.length ? { failures } : { page };
+}
+
+/** The page after a reply: with its edits, or its whole page; `retry` asks once for the whole page when an edit doesn't fit. Null when the reply changes nothing. */
+export async function changedPage(page: string, reply: ParsedReply, retry: (request: string) => Promise<ParsedReply>): Promise<{ page: string | null; edits?: number }> {
+  if (!reply.edits.length) return { page: reply.page };
+  const applied = applyEdits(page, reply.edits);
+  if ("page" in applied) return { page: applied.page, edits: reply.edits.length };
+  const failed = applied.failures.map((f) => `#${f.index + 1} (${f.reason})`).join(", ");
+  const whole = await retry(`These edit blocks didn't apply: ${failed}. Reply with the whole updated page in one \`\`\`html code block.`);
+  if (!whole.page) throw new Error("No page in the reply");
+  return { page: whole.page };
 }
 
 /** For showing a reply while it streams: text pieces and edit-block chips. */
