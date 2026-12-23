@@ -308,7 +308,15 @@ export class TemplateEditorModal extends Modal {
     if (type === "file") {
       this.input(grid, "Characters kept", text(field.max), (v) => set(field, "max", /^\d+$/.test(v) ? Number(v) : v), "200000");
     } else {
-      if (type === "select" || type === "checks") this.textarea(grid, "Options", (Array.isArray(field.options) ? field.options : []).map((o) => (typeof o === "object" && o !== null ? String((o as Record<string, unknown>).name ?? "") : String(o))).join("\n"), (v) => set(field, "options", lines(v)), "One per line");
+      if (type === "select" || type === "checks") {
+        const options: unknown[] = Array.isArray(field.options) ? field.options : [];
+        const mapped = options.some((o) => typeof o === "object" && o !== null);
+        const names = options.map((o) => (typeof o === "object" && o !== null ? text((o as Props).name) : String(o)));
+        const box = this.textarea(grid, mapped ? "Options (edit in the note)" : "Options", names.join("\n"), (v) => set(field, "options", lines(v)), "One per line");
+        // one name per line can't hold the options' text and when, so typing here would drop them
+        box.readOnly = mapped;
+        if (mapped) box.title = "These options have a text or a condition: use Open note to edit them";
+      }
       if (type === "checks" || type === "lines") this.textarea(grid, "Default", text(field.default), (v) => set(field, "default", lines(v)), "One per line");
       else this.textarea(grid, "Default", text(field.default), (v) => set(field, "default", v));
     }
