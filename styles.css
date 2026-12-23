@@ -104,6 +104,8 @@
 .artifacts-segmented button:disabled { opacity: 0.4; cursor: default; }
 .artifacts-view-modes button { display: inline-flex; align-items: center; padding: 2px 7px; box-shadow: none; }
 .artifacts-view-modes button svg { width: 15px; height: 15px; }
+/* over the accent background, not the accent colour other active toolbar icons take */
+.artifacts-toolbar .artifacts-view-modes button.is-active { color: var(--text-on-accent); }
 .artifacts-zoom { display: flex; align-items: center; gap: 4px; margin-left: 8px; }
 .artifacts-zoom button { background: transparent; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); padding: 0 6px; }
 .artifacts-zoom button:not(:disabled):hover { color: var(--text-normal); background: var(--background-modifier-hover); }
@@ -126,7 +128,7 @@
 /* Chat */
 .artifacts-grip { flex: none; width: 6px; margin: 0 -3px; cursor: col-resize; touch-action: none; z-index: 1; border-radius: var(--radius-s); }
 .artifacts-grip:hover, .artifacts-grip.is-dragging { background: var(--interactive-accent); }
-.artifacts-chat { width: var(--artifacts-chat-size, 320px); flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--background-modifier-border); padding: 8px; min-height: 0; }
+.artifacts-chat { width: var(--artifacts-chat-size, 320px); max-width: 70%; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--background-modifier-border); padding: 8px; min-height: 0; }
 .artifacts-chat-head { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: var(--font-ui-small); }
 .artifacts-chat-head button:disabled, .artifacts-footer button.clickable-icon:disabled { opacity: 0.4; cursor: default; }
 .artifacts-log { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
@@ -154,7 +156,7 @@
 @container (max-width: 700px) {
   .artifacts-body { flex-direction: column; }
   .artifacts-grip { width: auto; height: 6px; margin: -3px 0; cursor: row-resize; }
-  .artifacts-chat { width: auto; height: var(--artifacts-chat-size, 320px); max-height: 85%; border-left: 0; border-top: 1px solid var(--background-modifier-border); }
+  .artifacts-chat { width: auto; max-width: none; height: var(--artifacts-chat-size, 320px); max-height: 85%; border-left: 0; border-top: 1px solid var(--background-modifier-border); }
   .artifacts-stage[data-mode="compare"] { flex-direction: column; }
 }
 
