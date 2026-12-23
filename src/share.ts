@@ -1,6 +1,6 @@
 // Sharing on the local network: the server's settings, kept per device, and
 // the status bar item shown while it runs. Desktop only.
-import type { ArtifactMeta } from "./core/artifact";
+import { type ArtifactMeta, headOf } from "./core/artifact";
 import { lanAddresses, newToken, type SharedItem, ShareServer, type ShareSource } from "./core/shareServer";
 import type ArtifactsPlugin from "./main";
 import { errorMessage } from "./ui/progress";
@@ -25,8 +25,8 @@ export class Sharing {
       list: () => this.shared().map((m) => this.item(m)),
       read: async (id) => {
         const meta = this.shared().find((m) => this.item(m).id === id);
-        const latest = meta?.versions[meta.versions.length - 1];
-        return meta && latest ? plugin.store.readVersion(meta, latest) : null;
+        const head = meta && headOf(meta.versions, meta.head);
+        return meta && head ? plugin.store.readVersion(meta, head) : null;
       },
     };
     this.server = new ShareServer(source);
@@ -49,12 +49,13 @@ export class Sharing {
 
   /** Known by its note's path under the artifacts folder. */
   private item(meta: ArtifactMeta): SharedItem {
-    const latest = meta.versions[meta.versions.length - 1];
+    // shared artifacts have at least one version
+    const head = headOf(meta.versions, meta.head)!;
     return {
       id: meta.path.slice(this.plugin.store.artifactsFolder.length + 1).replace(/\.md$/, ""),
       name: meta.name,
-      version: latest.version,
-      updated: latest.created || meta.created,
+      version: head.version,
+      updated: head.created || meta.created,
     };
   }
 

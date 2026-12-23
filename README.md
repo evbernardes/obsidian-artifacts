@@ -136,7 +136,7 @@ The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copi
 
 ## Artifacts
 
-Each artifact is a folder in `Artifacts/` with its versions `v1.html`, `v2.html`… and a note. The folder also keeps `state.json`, what the page saved, `draft.json` and `draft/` while a chat draft is open, and `chat/`, the chats of committed versions. The note's frontmatter lists every version: what was asked, the version it was made from, connection, model and time. A `head` key names the version the artifact opens at; absent, it opens at the latest. The pin by the version picker sets the selected version as head, the trash deletes it after a confirmation, and committing a draft based on the head deletes the versions after it, after a confirmation. The form values and the prompt are saved there too.
+Each artifact is a folder in `Artifacts/` with its versions `v1.html`, `v2.html`… and a note. The folder also keeps `state.json`, what the page saved, `draft.json` and `draft/` while a chat draft is open, and `chat/`, the chats of committed versions. The note's frontmatter lists every version: what was asked, the version it was made from, connection, model and time. A `head` key names the version the artifact opens at; absent, it opens at the latest. The pin by the version picker sets the selected version as head, and unpins it when it already is; a commit made from a pinned head moves the pin to the new version. Sharing serves the head too. The trash deletes the version after a confirmation, unless the draft is based on it, and committing a draft based on the head deletes the versions after it, after a confirmation. The form values and the prompt are saved there too.
 
 The view shows:
 

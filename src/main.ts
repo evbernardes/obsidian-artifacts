@@ -275,7 +275,8 @@ export default class ArtifactsPlugin extends Plugin {
       if (result.target) {
         const meta = this.store.getArtifact(result.target);
         if (!meta) throw new Error("the artifact was deleted");
-        const from = base ?? headOf(meta.versions, meta.head)?.version;
+        // the version shown is of the artifact the window was opened for
+        const from = (result.target === target ? base : undefined) ?? headOf(meta.versions, meta.head)?.version;
         const version = await this.store.addVersion(meta, result.html, {
           request: `Imported from ${result.source}`,
           ...(from !== undefined ? { base: from } : {}),

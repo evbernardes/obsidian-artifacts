@@ -281,16 +281,20 @@ export class Store {
   async commitDraft(meta: ArtifactMeta, comment: string, drop: number[] = []): Promise<ArtifactVersion> {
     const draft = await this.readDraft(meta);
     if (!draft?.steps) throw new Error("the draft has no change to commit");
+    // read first: the draft may show a version about to go
+    const page = await this.draftPage(meta, draft);
     if (drop.length) meta = await this.deleteVersions(meta, drop);
     const replies = draft.turns.filter((t) => t.role === "assistant" && !t.error);
     const last = replies[replies.length - 1];
-    const version = await this.addVersion(meta, await this.draftPage(meta, draft), {
+    const version = await this.addVersion(meta, page, {
       request: comment,
       base: draft.base,
       connection: last?.connection,
       model: last?.model,
       seconds: replies.reduce((sum, t) => sum + (t.seconds ?? 0), 0),
     });
+    // a commit made from a pinned head moves the pin along
+    if (meta.head === draft.base) await this.setHead(meta, version.version);
     await this.write(this.chatPath(meta, `chat/v${version.version}.json`), JSON.stringify(chatLog(draft), null, 1));
     await this.discardDraft(meta);
     return version;
@@ -451,12 +455,13 @@ export class Store {
     return version;
   }
 
-  /** Records the version the artifact opens at. */
-  async setHead(meta: ArtifactMeta, version: number): Promise<void> {
+  /** Records the version the artifact opens at; null for always the latest. */
+  async setHead(meta: ArtifactMeta, version: number | null): Promise<void> {
     const note = this.app.vault.getFileByPath(meta.path);
     if (!note) throw new Error(`${meta.path} is missing`);
     await this.app.fileManager.processFrontMatter(note, (fm) => {
-      fm.head = version;
+      if (version === null) delete fm.head;
+      else fm.head = version;
     });
   }
 

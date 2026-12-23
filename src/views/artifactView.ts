@@ -453,8 +453,10 @@ export class ArtifactView extends ItemView {
 
     const current = this.version();
     const picked = this.viewingDraft ? null : current;
-    icon("pin", "Set as head", () => void this.setHead(meta), picked !== null && picked.version === head?.version).disabled = picked === null;
-    icon("trash-2", "Delete version", () => void this.deleteVersion(meta)).disabled = picked === null || meta.versions.length < 2;
+    const pinned = picked !== null && picked.version === meta.head;
+    icon("pin", pinned ? "Unpin: open at the latest version" : "Open at this version", () => void this.setHead(meta, pinned ? null : picked!.version), pinned).disabled = picked === null;
+    const drafted = picked !== null && picked.version === draft?.base;
+    icon("trash-2", drafted ? "The draft is based on this version" : "Delete version", () => void this.deleteVersion(meta)).disabled = picked === null || drafted || meta.versions.length < 2;
     icon("download", "Import as a new version", () => void this.plugin.importArtifact(meta.path, picked?.version)).disabled = picked === null;
 
     const hasBase = (draft && this.viewingDraft) || (current ? baseOf(meta.versions, current) !== null : false);
@@ -870,13 +872,11 @@ export class ArtifactView extends ItemView {
     clear.addEventListener("click", () => void this.clearLogs());
   }
 
-  /** Sets the selected version as the head the artifact opens at. */
-  private async setHead(meta: ArtifactMeta) {
-    const current = this.version();
-    if (!current) return;
+  /** Sets the version the artifact opens at; null for always the latest. */
+  private async setHead(meta: ArtifactMeta, version: number | null) {
     try {
-      await this.plugin.store.setHead(meta, current.version);
-      this.meta = { ...meta, head: current.version };
+      await this.plugin.store.setHead(meta, version);
+      this.meta = { ...meta, head: version ?? undefined };
       this.renderToolbar();
     } catch (error) {
       this.plugin.notify(`Setting the head of ${meta.name} failed: ${errorMessage(error)}`);
