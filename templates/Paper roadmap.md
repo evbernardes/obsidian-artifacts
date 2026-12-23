@@ -92,11 +92,13 @@ fields:
     tab: Page
     options:
       - Search, with / to focus it
-      - Focus mode, one section at a time
+      - name: Focus mode, one section at a time
+        text: "Focus mode shows one section at a time, every section included, with previous and next buttons and a strip of dots, one per section."
       - Progress checkboxes saved locally
       - Pin a figure while scrolling
       - Copy each phase as Markdown
-      - Copy the whole roadmap as Markdown
+      - name: Copy the whole roadmap as Markdown
+        when: Copy each phase as Markdown
       - Show the Markdown
       - Light and dark theme
     default:
@@ -175,6 +177,9 @@ Include these parts:
 {{#controls}}
   - {{.}}
 {{/controls}}
+{{#controls_texts}}
+- {{.}}
+{{/controls_texts}}
 {{/controls.length}}
 - Keyboard: / for search, F for focus mode, arrow keys to move in focus mode, Esc to leave it.
 - Everything works by mouse, keyboard and touch, and on a phone width.
