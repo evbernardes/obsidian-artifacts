@@ -34,6 +34,11 @@ export interface RunRecord {
   error?: string;
 }
 
+/** The record of a run about to start, every step pending. */
+export function newRunRecord(info: Pick<RunRecord, "id" | "template" | "source" | "request" | "connectionId">, steps: PipelineStep[]): RunRecord {
+  return { ...info, created: new Date().toISOString(), steps: steps.map((s) => ({ ...s, status: "pending" })), current: 0 };
+}
+
 /** run.json's text → the record; throws on a bad shape. */
 export function parseRunRecord(text: string): RunRecord {
   const record = JSON.parse(text) as RunRecord;

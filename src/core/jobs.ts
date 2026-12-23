@@ -1,6 +1,7 @@
 // The record of a request running in the background, and how it reads in a list.
 import type { NewArtifact } from "./artifact";
 import type { ChatMessage } from "./connection";
+import type { PipelineStep } from "./template";
 
 export type JobKind = "generate" | "chat" | "summarize";
 export type JobStatus = "running" | "failed" | "interrupted";
@@ -19,7 +20,7 @@ export interface JobRecord {
   /** generate: everything createArtifact needs but the reply. */
   create?: Omit<NewArtifact, "html" | "connection" | "model" | "seconds">;
   /** generate with a pipeline: the artifact shell, the steps and the one running now. */
-  pipeline?: { folder: string; notePath: string; steps: { name: string; prompt: string; file: string }[]; current: number };
+  pipeline?: { folder: string; notePath: string; steps: PipelineStep[]; current: number };
   /** chat: the artifact note's path. */
   target?: string;
   error?: string;

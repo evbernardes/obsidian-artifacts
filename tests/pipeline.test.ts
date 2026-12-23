@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildStepMessages, pageProblem, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
+import { buildStepMessages, newRunRecord, pageProblem, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
 import type { PipelineStep } from "../src/core/template";
 
 const steps: PipelineStep[] = [
@@ -18,6 +18,14 @@ const record: RunRecord = {
   steps: steps.map((s) => ({ ...s, status: "pending" as const })),
   current: 0,
 };
+
+describe("newRunRecord", () => {
+  it("keeps the html flag, so the build step gets the page instructions", () => {
+    const run = newRunRecord({ id: "a", template: "T", source: "template", request: "r", connectionId: "c" }, [{ ...steps[0], html: true }, steps[1]]);
+    expect(run.steps.map((s) => [s.html, s.status])).toEqual([[true, "pending"], [undefined, "pending"]]);
+    expect(buildStepMessages("gen system", "req", run.steps, [], 0)[0].content).toBe("gen system");
+  });
+});
 
 describe("parseRunRecord", () => {
   it("round-trips a valid record", () => {

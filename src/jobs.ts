@@ -6,7 +6,7 @@ import { AbortedError, chat, type ChatMessage, type ChatResult, effortOf } from 
 import { applyEdits, parseReply } from "./core/edits";
 import { extractHtml } from "./core/html";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
-import { buildStepMessages, pageProblem, stepFileText, type RunRecord } from "./core/pipeline";
+import { buildStepMessages, newRunRecord, pageProblem, stepFileText, type RunRecord } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
 import { preflight, type Ready } from "./ui/preflight";
 import { errorMessage, type HtmlReply, requestHtml } from "./ui/progress";
@@ -132,16 +132,8 @@ const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal
   try {
     run = await plugin.store.readRunRecord(runDir);
   } catch {
-    run = {
-      id: record.id,
-      template: record.create!.template,
-      source: record.create!.source,
-      request: record.create!.request,
-      created: new Date().toISOString(),
-      connectionId: record.connectionId,
-      steps: pipeline.steps.map((s) => ({ name: s.name, prompt: s.prompt, file: s.file, status: "pending" })),
-      current: 0,
-    };
+    const { template, source, request } = record.create!;
+    run = newRunRecord({ id: record.id, template, source, request, connectionId: record.connectionId }, pipeline.steps);
     for (const [i, step] of run.steps.entries()) {
       await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request));
     }

@@ -206,7 +206,7 @@ export default class ArtifactsPlugin extends Plugin {
           pipeline: {
             folder: shell.folder,
             notePath: shell.notePath,
-            steps: template.pipeline.map((s) => ({ name: s.name, prompt: s.prompt, file: s.file, ...(s.html ? { html: true as const } : {}) })),
+            steps: template.pipeline,
             current: 0,
           },
         },
