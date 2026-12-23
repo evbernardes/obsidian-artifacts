@@ -188,7 +188,14 @@ export class TemplateEditorModal extends Modal {
     tabBar.createEl("button", { cls: "artifacts-tab", text: "+ Tab" }).addEventListener("click", () => void this.addTab());
     tabs.forEach((tab, i) => {
       this.fields.forEach((field, j) => {
-        if (tabOf(field) === tab) this.fieldRow(panels[i], field, j);
+        if (tabOf(field) !== tab) return;
+        // up and down go past the neighbours shown in this tab
+        const near = (step: number) => {
+          let k = j + step;
+          while (this.fields[k] && tabOf(this.fields[k]) !== tab) k += step;
+          return this.fields[k] ? k : -1;
+        };
+        this.fieldRow(panels[i], field, j, near(-1), near(1));
       });
       panels[i].createEl("button", { cls: "artifacts-add", text: "+ Field" }).addEventListener("click", () => {
         const field: Props = { key: `field${this.fields.length + 1}`, tab };
@@ -207,8 +214,7 @@ export class TemplateEditorModal extends Modal {
       this.fail(`Tab "${name}" already exists`);
       return;
     }
-    const raw = this.props.tabs;
-    set(this.props, "tabs", [...(Array.isArray(raw) ? raw : raw ? [raw] : []), name]);
+    set(this.props, "tabs", [...this.fieldTabs(), name]);
     this.fieldTab = name;
     this.render();
   }
@@ -220,8 +226,8 @@ export class TemplateEditorModal extends Modal {
       this.fail(`Tab "${name}" already exists`);
       return;
     }
-    const raw = this.props.tabs;
-    if (Array.isArray(raw)) set(this.props, "tabs", raw.map((t) => (t === tab ? name : t)));
+    // the whole list, as a tab may only be named by its fields; those without one follow the first
+    set(this.props, "tabs", this.fieldTabs().map((t) => (t === tab ? name : t)));
     for (const field of this.fields) if (text(field.tab) === tab) set(field, "tab", name);
     if (this.fieldTab === tab) this.fieldTab = name;
     this.render();
@@ -233,14 +239,12 @@ export class TemplateEditorModal extends Modal {
       this.fail(`Tab "${tab}" still has fields; move them to another tab first`);
       return;
     }
-    const raw = this.props.tabs;
-    if (Array.isArray(raw)) set(this.props, "tabs", raw.filter((t) => t !== tab));
-    else if (text(raw) === tab) set(this.props, "tabs", []);
+    set(this.props, "tabs", tabs.filter((t) => t !== tab));
     if (this.fieldTab === tab) this.fieldTab = "";
     this.render();
   }
 
-  private fieldRow(panel: HTMLElement, field: Props, i: number) {
+  private fieldRow(panel: HTMLElement, field: Props, i: number, up: number, down: number) {
     const type = text(field.type) || "text";
     const row = panel.createEl("details", { cls: "artifacts-row" });
     row.open = this.opened.has(field);
@@ -266,8 +270,8 @@ export class TemplateEditorModal extends Modal {
         move(to);
       });
     };
-    button("arrow-up", "Move up", i - 1, i === 0);
-    button("arrow-down", "Move down", i + 1, i === this.fields.length - 1);
+    button("arrow-up", "Move up", up, up < 0);
+    button("arrow-down", "Move down", down, down < 0);
     button("trash-2", "Remove", -1);
     const toTab = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Move to tab" } });
     setIcon(toTab, "folder-input");
