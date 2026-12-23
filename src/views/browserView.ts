@@ -132,7 +132,7 @@ export class BrowserView extends ItemView {
       action("download", "Import", () => void plugin.importArtifact());
       action("message-square", "Chat", () => void plugin.chatArtifact());
       action("folder-plus", "New folder", () => void this.newGroup());
-      const pending = [...plugin.jobs.jobs.values()].filter((j) => j.record.kind === "generate").reverse();
+      const pending = [...plugin.jobs.jobs.values()].filter((j) => j.record.kind !== "chat").reverse();
       this.artifactsList(pending, plugin.store.listArtifacts());
       contentEl.scrollTop = scroll;
       return;
@@ -408,7 +408,7 @@ export class BrowserView extends ItemView {
     return jobLine(record.status, (Date.now() - startedAt) / 1000, content.length, record.error);
   }
 
-  /** A generation that has no artifact yet. */
+  /** A job with no artifact of its own to show it: a generation or a summary. */
   private jobItem(list: HTMLElement, job: Job) {
     const { jobs } = this.plugin;
     const { id, title, status } = job.record;

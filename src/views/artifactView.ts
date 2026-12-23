@@ -96,8 +96,8 @@ export class ArtifactView extends ItemView {
   private typed = "";
   /** The custom message the composer's text was inserted from, until edited or sent. */
   private snippet = "";
-  /** The summarize job this view started, to pick up its reply when it ends. */
-  private summarizeJob: Job | null = null;
+  /** Whether the header was drawn while a summary was being made. */
+  private shownSummarizing = false;
   private attached: Attachment[] = [];
   /** True from Send until the job starts. */
   private sending = false;
@@ -393,7 +393,6 @@ export class ArtifactView extends ItemView {
       ArtifactView.connectionId = select.value;
       this.plugin.refreshChats();
     });
-    const messages = this.plugin.settings.customMessages.filter((m) => m.name.trim());
     this.updateMessageButton();
     if (!conn?.model) return;
     const effort = el.createEl("select", { cls: "dropdown", attr: { "aria-label": `Reasoning for ${conn.model}` } });
@@ -771,32 +770,12 @@ export class ArtifactView extends ItemView {
       this.shownJob = this.jobKey(job);
       void this.loadDraft();
     } else if (job && this.live) this.showLive(job);
-    this.checkSummarize();
+    if (this.summarizing() !== this.shownSummarizing) this.renderHeader(job?.record.status === "running");
   }
 
-  /** Picks up the reply of the summarize job this view started, once it ends. */
-  private checkSummarize() {
-    const job = this.summarizeJob;
-    if (!job) return;
-    const live = this.plugin.jobs.jobs.get(job.record.id);
-    if (live && live.record.status !== "failed") return;
-    this.summarizeJob = null;
-    this.renderHeader(this.plugin.jobs.byTarget(this.path)?.record.status === "running");
-    if (live) {
-      this.plugin.notify(`Summarize failed: ${live.record.error ?? "unknown error"}`);
-      return;
-    }
-    if (job.controller?.signal.aborted) return;
-    const text = job.content.trim();
-    if (text) void this.keepSummary(text);
-  }
-
-  /** Asks for a name and keeps the summary as a custom message. */
-  private async keepSummary(text: string) {
-    const name = await askText(this.app, "Name the custom message", text.slice(0, 80), "Save");
-    if (!name) return;
-    this.plugin.settings.customMessages.push({ name, text });
-    await this.plugin.saveSettings();
+  /** Whether this artifact's chat is being summarized. */
+  private summarizing(): boolean {
+    return [...this.plugin.jobs.jobs.values()].some(({ record }) => record.kind === "summarize" && record.about === this.path && record.status === "running");
   }
 
   /** Redraws the arriving reply, staying at the bottom when already there. */
@@ -872,6 +851,7 @@ export class ArtifactView extends ItemView {
     const head = this.header;
     if (!head) return;
     head.empty();
+    this.shownSummarizing = this.summarizing();
     const draft = this.draft;
     head.createSpan({ cls: draft ? "" : "artifacts-muted", text: draft ? `Draft from v${draft.base}` : "No draft" });
     head.createDiv("artifacts-spacer");
@@ -882,7 +862,7 @@ export class ArtifactView extends ItemView {
     discard.disabled = !draft;
     discard.addEventListener("click", () => void this.discard());
     const summarize = head.createEl("button", { text: "Summarize" });
-    summarize.disabled = !draft?.turns.length || running || this.sending || !!this.summarizeJob;
+    summarize.disabled = !draft?.turns.length || running || this.sending || this.shownSummarizing;
     summarize.addEventListener("click", () => void this.summarizeChat());
     const clear = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Clear chat logs" } });
     setIcon(clear, "eraser");
@@ -967,21 +947,20 @@ export class ArtifactView extends ItemView {
   private async summarizeChat() {
     const meta = this.meta;
     const draft = this.draft;
-    if (!meta || !draft?.turns.length || this.summarizeJob) return;
+    if (!meta || !draft?.turns.length || this.summarizing()) return;
     const ready = await preflight(this.plugin, this.chosenConnection()?.id ?? "");
     if (!ready) return;
     const label = draft.steps ? `draft step ${draft.steps}` : `v${draft.base}`;
-    const job = await this.plugin.jobs.start(
+    await this.plugin.jobs.start(
       {
         kind: "summarize",
         title: `${meta.name} · summary`,
+        about: meta.path,
         connectionId: ready.connection.id,
         messages: buildSummaryMessages(draft.turns, this.plugin.settings.customMessages, label),
       },
       ready,
     );
-    this.summarizeJob = job;
-    this.renderHeader(this.plugin.jobs.byTarget(this.path)?.record.status === "running");
   }
 
   private async clearLogs() {

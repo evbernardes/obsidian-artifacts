@@ -253,6 +253,14 @@ export default class ArtifactsPlugin extends Plugin {
     new Notice(message, 0);
   }
 
+  /** Asks for a name and keeps a chat's summary as a custom message. */
+  async keepSummary(text: string) {
+    const name = await askText(this.app, "Name the custom message", text.slice(0, 80), "Save");
+    if (!name) return;
+    this.settings.customMessages.push({ name, text });
+    await this.saveSettings();
+  }
+
   /** The open views of an artifact move to its new version. */
   versionAdded(path: string, version: number) {
     for (const leaf of this.app.workspace.getLeavesOfType(ARTIFACT_VIEW)) {

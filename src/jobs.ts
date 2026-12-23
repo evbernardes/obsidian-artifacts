@@ -104,10 +104,13 @@ const runChatTurn: JobHandler["run"] = async (plugin, job, ready, signal, onProg
   await plugin.store.writeDraft(meta, draft);
 };
 
-/** One summarization request: the reply stays in the job, nothing in the artifact changes. */
-const runSummarize: JobHandler["run"] = async (plugin, job, ready, signal, onProgress) => {
+/** One summarization request: the reply becomes a custom message, nothing in the artifact changes. */
+const runSummarize: JobHandler["run"] = async (plugin, job, ready, signal, onProgress, check) => {
   const result = await chat(ready.connection, ready.apiKey, job.record.messages, plugin.http(), { signal, onProgress });
   onProgress(result.content, result.reasoning);
+  if (result.finishReason === "length") throw new Error("The summary stopped at the token limit");
+  check();
+  void plugin.keepSummary(result.content.trim());
 };
 
 /** A generate job with a pipeline: sequential step calls, each saved so a retry resumes where it stopped. */
@@ -186,6 +189,9 @@ const HANDLERS: Record<JobKind, JobHandler> = {
   },
   summarize: {
     run: runSummarize,
+    async fail(plugin, _job, _ready, error) {
+      plugin.notify(`Summarize failed: ${error}. Retry it from the Artifacts pane.`);
+    },
   },
 };
 
@@ -324,6 +330,7 @@ export class JobManager extends Events {
     for (const { record } of this.jobs.values()) {
       const { pipeline } = record;
       if (record.target === oldPath) record.target = newPath;
+      else if (record.about === oldPath) record.about = newPath;
       else if (pipeline?.folder === oldPath) pipeline.folder = newPath;
       else if (pipeline?.notePath === oldPath) pipeline.notePath = newPath;
       else continue;

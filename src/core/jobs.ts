@@ -23,6 +23,8 @@ export interface JobRecord {
   pipeline?: { folder: string; notePath: string; steps: PipelineStep[]; current: number };
   /** chat: the artifact note's path. */
   target?: string;
+  /** summarize: the path of the artifact note whose chat it condenses. */
+  about?: string;
   error?: string;
   /** The reply so far, kept when the job failed or was stopped. */
   content?: string;
