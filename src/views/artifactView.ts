@@ -17,7 +17,7 @@ import { type ArtifactMeta, type ArtifactVersion, baseOf, headOf, nextVersion } 
 import { buildSummaryMessages, type Attachment, type Draft, type Turn } from "../core/chat";
 import { lineDiff } from "../core/diff";
 import { type Connection, setEffort } from "../core/connection";
-import { frameHtml, ZOOM_MESSAGE } from "../core/html";
+import { frameHtml, SCROLL_MESSAGE, ZOOM_MESSAGE } from "../core/html";
 import { MAX_STATE_CHARS, type PageState, STATE_MESSAGE, stateText } from "../core/pageState";
 import { clipText } from "../core/template";
 import { chatMessages, type Job } from "../jobs";
@@ -63,6 +63,8 @@ export class ArtifactView extends ItemView {
   /** The diff view the ± button returns to from the page view. */
   static diffMode: DiffMode = "changes";
   static zoom = 1;
+  /** Before and after scroll together. */
+  static syncScroll = true;
   static chatOpen = false;
   /** The chat panel's width (wide layout) or height (narrow), in px. */
   static chatSize = CHAT_SIZE_DEFAULT;
@@ -258,6 +260,12 @@ export class ArtifactView extends ItemView {
     if (!this.frames.some((f) => f.contentWindow === event.source)) return;
     if (event.data?.type === ZOOM_MESSAGE) {
       this.zoomWheel(Number(event.data.delta) || 0);
+      return;
+    }
+    if (event.data?.type === SCROLL_MESSAGE) {
+      const at = Number(event.data.at);
+      if (!ArtifactView.syncScroll || !Number.isFinite(at)) return;
+      for (const f of this.frames) if (f.contentWindow !== event.source) f.contentWindow?.postMessage({ type: SCROLL_MESSAGE, at }, "*");
       return;
     }
     const state = this.pageState;
@@ -490,6 +498,13 @@ export class ArtifactView extends ItemView {
     if (!hasBase) {
       diff.disabled = true;
       diff.title = "First version";
+    }
+
+    if (hasBase && ArtifactView.mode === "compare") {
+      icon("arrow-up-down", "Scroll both together", () => {
+        ArtifactView.syncScroll = !ArtifactView.syncScroll;
+        this.renderToolbar();
+      }, ArtifactView.syncScroll);
     }
 
     // the diff is text, so zoom only shows for the framed modes

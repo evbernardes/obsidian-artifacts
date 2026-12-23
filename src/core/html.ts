@@ -68,6 +68,39 @@ addEventListener("wheel", (event) => {
 }, { passive: false });
 </script>`;
 
+/** A frame says how far it is scrolled, from 0 to 1, and scrolls there when sent the same message. */
+export const SCROLL_MESSAGE = "artifacts-scroll";
+
+// The view can't reach into the sandboxed frame, so the page reports its scrolling and takes
+// orders. A page that doesn't scroll as a whole is followed by its one large scrolling part.
+const SCROLL_SCRIPT = `<script>
+(() => {
+  let part, sent = -1;
+  const room = (el) => el.scrollHeight - el.clientHeight;
+  const scroller = () => {
+    const root = document.scrollingElement ?? document.documentElement;
+    if (room(root) > 1) return root;
+    if (part?.isConnected && room(part) > 1) return part;
+    part = [...document.body.querySelectorAll("*")].find((el) => room(el) > 1 && el.clientHeight > innerHeight / 2 && /auto|scroll/.test(getComputedStyle(el).overflowY));
+    return part ?? root;
+  };
+  addEventListener("scroll", (event) => {
+    const el = scroller();
+    if (event.target !== el && event.target !== document) return;
+    // the echo of a scroll asked for by the view
+    if (room(el) <= 1 || Math.abs(el.scrollTop - sent) < 2) return;
+    sent = -1;
+    parent.postMessage({ type: "${SCROLL_MESSAGE}", at: el.scrollTop / room(el) }, "*");
+  }, { capture: true, passive: true });
+  addEventListener("message", (event) => {
+    if (event.source !== parent || event.data?.type !== "${SCROLL_MESSAGE}") return;
+    const el = scroller();
+    sent = event.data.at * room(el);
+    el.scrollTo({ top: sent, behavior: "instant" });
+  });
+})();
+</script>`;
+
 // The sandboxed frame has no storage of its own: these stand in for it, and the view
 // is sent what localStorage holds so it can keep it.
 function storageScript(items: PageState): string {
@@ -105,5 +138,5 @@ export function injectFirst(html: string, script: string): string {
 /** The page as the frame shows it, with its links made to work there and, given `storage`, its storage filled. */
 export function frameHtml(html: string, options: { storage?: PageState } = {}): string {
   const page = options.storage ? injectFirst(html, storageScript(options.storage)) : html;
-  return `${page}\n${LINK_SCRIPT}\n${ZOOM_SCRIPT}`;
+  return `${page}\n${LINK_SCRIPT}\n${ZOOM_SCRIPT}\n${SCROLL_SCRIPT}`;
 }

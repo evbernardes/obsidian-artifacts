@@ -144,7 +144,7 @@ The view shows:
 | --- | --- |
 | Page | The page in a sandboxed frame |
 | Changes | Lines changed since the version it was made from |
-| Before / after | Both versions side by side |
+| Before / after | Both versions side by side, scrolling together unless the arrows button is off |
 
 The toolbar's mode icons pick the view: the page icon shows the page, the diff icon shows a diff. From the page, the diff icon returns to the diff last used; on a diff, it flips between Changes (code) and Before / after (pages). The ⋮ icon at the end holds the tab's menu (close, split, plus what other plugins add). Page and Before / after zoom with the − and + buttons by the mode icons, from 50% to 200%, shared by every artifact view.
 

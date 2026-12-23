@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractHtml, frameHtml, injectFirst, ZOOM_MESSAGE } from "../src/core/html";
+import { extractHtml, frameHtml, injectFirst, SCROLL_MESSAGE, ZOOM_MESSAGE } from "../src/core/html";
 import { baseOf, nextVersion, readVersions, safeName, uniqueName } from "../src/core/artifact";
 import { lineDiff } from "../src/core/diff";
 
@@ -95,6 +95,12 @@ describe("frameHtml", () => {
 
   it("adds no storage script without storage", () => {
     expect(frameHtml(page)).not.toContain("localStorage");
+  });
+
+  it("reports its scrolling and takes the view's, so before and after can move together", () => {
+    const framed = frameHtml(page);
+    expect(framed.split(`"${SCROLL_MESSAGE}"`)).toHaveLength(3);
+    expect(framed).toContain("event.source !== parent");
   });
 
   it("forwards ctrl+wheel to the view so it can zoom the frame without reloading it", () => {
