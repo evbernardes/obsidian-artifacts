@@ -106,9 +106,9 @@ Also available: `{{today}}`, and `{{#custom}}{{name}}: {{value}}{{/custom}}` for
 
 A build can run as a pipeline: sequential model calls, one per step, each seeing the rendered prompt, its own instruction and the previous steps' outputs. A step not flagged `html` and not last is sent a pipeline system prompt (plain Markdown, no HTML), so it cannot answer with the page.
 
-Pipelines are saved in the settings under **Pipelines**, one of them marked as the default. A fresh install gets the shipped pipelines: **Standard** (draft → build → review, the default), **Detailed** (plan → content → build → review) and **Direct** (build → review). A template picks its pipeline in the `pipeline` key:
+Pipelines are saved in the settings under **Pipelines**, one of them, or **No pipeline**, set as the default. One without two complete steps is marked incomplete and can't be set as the default. A fresh install gets the shipped pipelines: **Standard** (draft → build → review, the default), **Detailed** (plan → content → build → review) and **Direct** (build → review). A template picks its pipeline in the `pipeline` key:
 
-- absent, or `default`: the default pipeline from the settings;
+- absent, or `default`: the default set in the settings;
 - `none`: a single generate request, no pipeline;
 - any other name: that saved pipeline;
 - a list of steps: a custom pipeline only for this template — the editor's Pipeline tab can save it as a reusable pipeline.

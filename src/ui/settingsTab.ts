@@ -1,11 +1,13 @@
 import { type App, type ExtraButtonComponent, PluginSettingTab, SecretComponent, Setting, setIcon } from "obsidian";
 import { chat, checkConnection, checkEfforts, type Connection, listModelInfo, type ModelInfo, setEffort } from "../core/connection";
-import type { PipelineStepText } from "../core/template";
+import { uniqueName } from "../core/artifact";
+import { pipelineNameProblem, pipelineReady, type PipelineStepText } from "../core/template";
 import type ArtifactsPlugin from "../main";
 import type { Sharing } from "../share";
 import { DEFAULT_GENERATION_PROMPT, DEFAULT_CHAT_PROMPT, type PipelineDef, newConnection } from "../settings";
 import { fillEfforts } from "./effort";
 import { ModelInfoModal } from "./modelInfo";
+import { confirm } from "./pickers";
 import { errorMessage } from "./progress";
 
 export class ArtifactsSettingTab extends PluginSettingTab {
@@ -13,6 +15,7 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   private models = new Map<string, ModelInfo[]>();
   /** The section tab shown; kept for the session. */
   private tab = 0;
+  private fillDefaultPipeline = () => {};
 
   constructor(app: App, private plugin: ArtifactsPlugin) {
     super(app, plugin);
@@ -105,16 +108,22 @@ export class ArtifactsSettingTab extends PluginSettingTab {
     const settings = this.plugin.settings;
     const save = () => void this.plugin.saveSettings();
     new Setting(el).setName("Default pipeline").addDropdown((d) => {
-      d.addOption("", "— none —");
-      for (const p of settings.pipelines) d.addOption(p.name, p.name);
-      d.setValue(settings.defaultPipeline).onChange((v) => {
+      this.fillDefaultPipeline = () => {
+        d.selectEl.empty();
+        d.addOption("", "No pipeline");
+        for (const p of settings.pipelines) if (pipelineReady(p.steps) || p.name === settings.defaultPipeline) d.addOption(p.name, p.name);
+        d.setValue(settings.defaultPipeline);
+      };
+      this.fillDefaultPipeline();
+      d.onChange((v) => {
         settings.defaultPipeline = v;
         save();
+        this.display();
       });
     });
     for (const p of settings.pipelines) this.pipelineBox(el, p);
     el.createEl("button", { cls: "artifacts-add", text: "+ Pipeline" }).addEventListener("click", () => {
-      settings.pipelines.push({ name: `Pipeline ${settings.pipelines.length + 1}`, steps: [] });
+      settings.pipelines.push({ name: uniqueName("New pipeline", (n) => settings.pipelines.some((p) => p.name === n)), steps: [] });
       save();
       this.display();
     });
@@ -123,28 +132,51 @@ export class ArtifactsSettingTab extends PluginSettingTab {
   /** One saved pipeline, collapsed by default: rename, reorder and edit its steps, or delete it. */
   private pipelineBox(el: HTMLElement, p: PipelineDef) {
     const settings = this.plugin.settings;
-    const save = () => void this.plugin.saveSettings();
+    const save = () => {
+      retitle();
+      this.fillDefaultPipeline();
+      void this.plugin.saveSettings();
+    };
     const box = el.createEl("details", { cls: "artifacts-connection" });
     const summary = box.createEl("summary");
-    summary.createSpan({ text: p.name + (settings.defaultPipeline === p.name ? " (default)" : "") });
+    const title = summary.createSpan();
+    const retitle = () => title.setText(p.name + (settings.defaultPipeline === p.name ? " (default)" : "") + (pipelineReady(p.steps) ? "" : " · incomplete"));
+    retitle();
     const del = summary.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Delete" } });
     setIcon(del, "trash-2");
-    del.addEventListener("click", (e) => {
+    const usedBy = () => {
+      const names = this.plugin.store.templatesUsing(p.name);
+      return names.length ? ` Used by: ${names.join(", ")}.` : "";
+    };
+    del.addEventListener("click", async (e) => {
       e.preventDefault();
+      const wasDefault = settings.defaultPipeline === p.name ? " The default becomes No pipeline." : "";
+      if (!(await confirm(this.app, `Delete the pipeline "${p.name}"?${wasDefault}${usedBy()}`, "Delete"))) return;
       settings.pipelines = settings.pipelines.filter((x) => x !== p);
       if (settings.defaultPipeline === p.name) settings.defaultPipeline = "";
       save();
       this.display();
     });
-    new Setting(box).setName("Name").addText((t) =>
-      t.setPlaceholder("Name").setValue(p.name).onChange((v) => {
-        const name = v.trim();
-        if (!name || name === p.name) return;
+    new Setting(box).setName("Name").addText((t) => {
+      t.setPlaceholder("Name").setValue(p.name);
+      // on leaving the field, so templates aren't checked against half a name
+      t.inputEl.addEventListener("change", () => {
+        const name = t.getValue().trim();
+        if (name === p.name) return;
+        const problem = pipelineNameProblem(name, settings.pipelines.filter((x) => x !== p).map((x) => x.name));
+        if (problem) {
+          this.plugin.notify(problem);
+          t.setValue(p.name);
+          return;
+        }
+        const used = usedBy();
+        if (used) this.plugin.notify(`Renamed "${p.name}" to "${name}": pick it again in the templates.${used}`);
         if (settings.defaultPipeline === p.name) settings.defaultPipeline = name;
         p.name = name;
         save();
-      }),
-    );
+        this.display();
+      });
+    });
     const list = box.createDiv();
     const stepRow = (s: PipelineStepText, i: number) => {
       const div = list.createDiv("artifacts-custom-row");

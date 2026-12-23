@@ -157,7 +157,7 @@ function parseSteps(raw: unknown, label: string, problems: string[]): PipelineSt
 
 /**
  * The template's `pipeline` value resolved to steps: absent or "default" means the default
- * pipeline of the source, "none" no pipeline, any other string a named pipeline from the
+ * pipeline of the source, if it has one, "none" no pipeline, any other string a named pipeline from the
  * source, and a list the template's own steps. Null when there is no pipeline.
  */
 function resolvePipeline(raw: unknown, source: PipelineSource, problems: string[]): PipelineStep[] | null {
@@ -175,16 +175,27 @@ function resolvePipeline(raw: unknown, source: PipelineSource, problems: string[
   if (typeof raw === "string") {
     const name = raw.trim();
     if (name === "none") return null;
-    if (name === "default") {
-      if (!source.defaultPipeline) {
-        problems.push("pipeline: no default pipeline is set in the settings");
-        return null;
-      }
-      return byName(source.defaultPipeline, "the default pipeline");
-    }
+    if (name === "default") return resolvePipeline("", source, problems);
     return byName(name, `pipeline "${name}"`);
   }
   return parseSteps(raw, "pipeline", problems);
+}
+
+/** Values of a template's pipeline choice that are not names. */
+const PIPELINE_CHOICES = ["none", "default", "custom"];
+
+/** Why a saved pipeline can't have this name; "" when it can. */
+export function pipelineNameProblem(name: string, others: string[]): string {
+  if (!name) return "A pipeline needs a name";
+  if (PIPELINE_CHOICES.includes(name)) return `"${name}" is reserved`;
+  return others.includes(name) ? `A pipeline named "${name}" already exists` : "";
+}
+
+/** Whether every step of a saved pipeline can run. */
+export function pipelineReady(steps: PipelineStepText[]): boolean {
+  const problems: string[] = [];
+  parseSteps(steps, "", problems);
+  return !problems.length;
 }
 
 /** A template from its frontmatter and body; throws TemplateError listing every problem. */

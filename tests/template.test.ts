@@ -6,6 +6,8 @@ import {
   defaultValues,
   missingFields,
   parseTemplate,
+  pipelineNameProblem,
+  pipelineReady,
   type PipelineSource,
   placeholderTexts,
   promptView,
@@ -235,8 +237,16 @@ describe("pipeline", () => {
     expect(() => load("---\npipeline: not-a-list\n---\nHi", "T.md", source)).toThrow(/pipeline "not-a-list" is not among the pipelines/);
   });
 
-  it('rejects "default" when no default is set', () => {
-    expect(() => load("---\npipeline: default\n---\nHi")).toThrow(/no default pipeline is set/);
+  it('takes "default" as no pipeline when the default setting is No pipeline', () => {
+    expect(load("---\npipeline: default\n---\nHi").pipeline).toBeUndefined();
+  });
+
+  it("refuses reserved and taken pipeline names, and spots incomplete pipelines", () => {
+    expect(pipelineNameProblem("none", [])).toMatch(/reserved/);
+    expect(pipelineNameProblem("Mine", ["Mine"])).toMatch(/already exists/);
+    expect(pipelineNameProblem("Mine", ["Other"])).toBe("");
+    const step = { name: "A", prompt: "a" };
+    expect([[step], [step, { name: "B", prompt: "" }], [step, step]].map(pipelineReady)).toEqual([false, false, true]);
   });
 
   it("rejects a pipeline that is neither a name nor a list", () => {

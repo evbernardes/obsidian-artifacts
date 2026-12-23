@@ -1,6 +1,6 @@
 // A form over a template note: its details, its fields and its prompt.
 import { Menu, Modal, setIcon, stringifyYaml, type TFile } from "obsidian";
-import { FIELD_TYPES, parseTemplate, TemplateError } from "../core/template";
+import { FIELD_TYPES, parseTemplate, pipelineNameProblem, TemplateError } from "../core/template";
 import type ArtifactsPlugin from "../main";
 import { splitNote } from "../store";
 import { askText, confirm } from "./pickers";
@@ -331,7 +331,7 @@ export class TemplateEditorModal extends Modal {
     const raw = this.props.pipeline;
     const select = this.wrap(panel, "Pipeline").createEl("select", { cls: "dropdown" });
     const option = (value: string, label: string) => select.createEl("option", { text: label, value });
-    option("default", settings.defaultPipeline ? `Default (${settings.defaultPipeline})` : "Default (none set)");
+    option("default", settings.defaultPipeline ? `Default (${settings.defaultPipeline})` : "Default (No pipeline)");
     option("none", "No pipeline");
     for (const p of settings.pipelines) option(p.name, p.name);
     option("custom", "Custom (this template only)");
@@ -368,6 +368,11 @@ export class TemplateEditorModal extends Modal {
     const name = await askText(this.app, "Save pipeline as", "", "Save");
     if (!name) return;
     const settings = this.plugin.settings;
+    const problem = pipelineNameProblem(name, []);
+    if (problem) {
+      this.fail(problem);
+      return;
+    }
     const existing = settings.pipelines.find((p) => p.name === name);
     if (existing) {
       if (!(await confirm(this.app, `Replace the saved pipeline "${name}"?`, "Replace"))) return;

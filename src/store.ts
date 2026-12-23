@@ -83,6 +83,13 @@ export class Store {
     return listing;
   }
 
+  /** Names of the templates that pick this saved pipeline. */
+  templatesUsing(pipeline: string): string[] {
+    return this.templateFiles()
+      .filter((f) => this.app.metadataCache.getFileCache(f)?.frontmatter?.pipeline === pipeline)
+      .map((f) => f.basename);
+  }
+
   private templatePath(name: string): string {
     return `${this.templatesFolder}/${name}.md`;
   }
