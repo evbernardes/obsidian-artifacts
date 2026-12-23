@@ -51,10 +51,13 @@ export class JobModal extends Modal {
       b.addEventListener("click", onClick);
       return b;
     };
-    if (running) button("Cancel", () => void this.plugin.jobs.cancel(this.jobId)).addClass("mod-warning");
-    else {
+    if (running) {
+      // a stopped pipeline can be retried from the step it was at
+      if (job.record.pipeline) button("Stop", () => this.plugin.jobs.stop(this.jobId));
+      button("Cancel", () => void this.plugin.jobs.drop(this.jobId)).addClass("mod-warning");
+    } else {
       button("Retry", () => void this.plugin.jobs.retry(this.jobId));
-      button("Dismiss", () => void this.plugin.jobs.dismiss(this.jobId));
+      button("Dismiss", () => void this.plugin.jobs.drop(this.jobId));
     }
     button("Close", () => this.close());
   }

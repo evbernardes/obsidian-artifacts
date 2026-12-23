@@ -414,10 +414,10 @@ export class BrowserView extends ItemView {
     const { id, title, status } = job.record;
     const running = status === "running";
     const buttons: [string, string, () => void][] = running
-      ? [["x", "Cancel", () => void jobs.cancel(id)]]
+      ? [["x", "Cancel", () => void jobs.drop(id)]]
       : [
           ["rotate-ccw", "Retry", () => void jobs.retry(id)],
-          ["x", "Dismiss", () => void jobs.dismiss(id)],
+          ["x", "Dismiss", () => void jobs.drop(id)],
         ];
     const item = this.item(list, title, this.jobText(job), () => new JobModal(this.plugin, id).open(), buttons);
     item.addClass(running ? "is-pending" : "is-broken");

@@ -373,6 +373,13 @@ export class Store {
     });
   }
 
+  /** Trashes the folder of an artifact that never got a version. */
+  async trashUnfinished(folder: string, notePath: string): Promise<void> {
+    if (this.getArtifact(notePath)?.versions.length) return;
+    const target = this.app.vault.getFolderByPath(folder);
+    if (target) await this.app.fileManager.trashFile(target);
+  }
+
   // Pipeline runs: .run/<jobId>/ with run.json and one file per step
 
   /** The hidden companion folder of a pipeline run inside the artifact's folder. */

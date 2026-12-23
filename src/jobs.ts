@@ -7,6 +7,7 @@ import { changedPage, parseReply } from "./core/edits";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
 import { newRunRecord, runSteps, stepFileText } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
+import { confirm } from "./ui/pickers";
 import { preflight, type Ready } from "./ui/preflight";
 import { errorMessage, type HtmlReply, requestHtml } from "./ui/progress";
 
@@ -255,6 +256,23 @@ export class JobManager extends Events {
   async cancel(id: string): Promise<void> {
     this.jobs.get(id)?.controller?.abort();
     await this.dismiss(id);
+  }
+
+  /** Cancel or Dismiss from the user: a pipeline's unfinished artifact goes to the trash with it, after asking. */
+  async drop(id: string): Promise<void> {
+    const pipeline = this.jobs.get(id)?.record.pipeline;
+    if (!pipeline) return this.cancel(id);
+    const title = this.jobs.get(id)!.record.title;
+    const done = pipeline.current === 1 ? "1 finished step" : `${pipeline.current} finished steps`;
+    if (!(await confirm(this.plugin.app, `Delete the unfinished "${title}" and its ${done}?`, "Delete"))) return;
+    // it may have finished while the question was open
+    if (!this.jobs.has(id)) return;
+    await this.cancel(id);
+    try {
+      await this.plugin.store.trashUnfinished(pipeline.folder, pipeline.notePath);
+    } catch (error) {
+      this.plugin.notify(`Deleting the unfinished ${title} failed: ${errorMessage(error)}`);
+    }
   }
 
   /** Sends a failed or interrupted job's request again. */
