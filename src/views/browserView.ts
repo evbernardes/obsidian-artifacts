@@ -239,6 +239,7 @@ export class BrowserView extends ItemView {
       head.addEventListener("click", () => {
         if (this.collapsed.has(folder.path)) this.collapsed.delete(folder.path);
         else this.collapsed.add(folder.path);
+        this.app.workspace.requestSaveLayout();
         refill();
       });
       head.addEventListener("contextmenu", (e) => {
@@ -293,8 +294,8 @@ export class BrowserView extends ItemView {
     menu.showAtMouseEvent(event);
   }
 
-  /** Adds a folder path to the settings, with its parents, and redraws. */
-  private async newGroup() {
+  /** Adds a folder path to the settings, with its parents, and redraws; `meta` moves into it. */
+  private async newGroup(meta?: ArtifactMeta) {
     const name = await askText(this.plugin.app, "New folder", "", "Create");
     if (name === null) return;
     const path = cleanGroup(name);
@@ -306,6 +307,7 @@ export class BrowserView extends ItemView {
       await this.plugin.saveSettings();
     }
     this.collapsed.delete(path);
+    if (meta) await this.setGroup(meta, path);
     await this.render();
   }
 
@@ -324,22 +326,23 @@ export class BrowserView extends ItemView {
       this.addGroupAncestors(groups, next);
       this.plugin.settings.groups = [...new Set(groups)].sort();
       await this.plugin.saveSettings();
-      this.collapsed.delete(path);
-      this.collapsed.add(next);
+      this.collapsed = new Set([...this.collapsed].map((g) => (g === path || g.startsWith(`${path}/`) ? next + g.slice(path.length) : g)));
       await this.render();
     } catch (error) {
       this.plugin.notify(`Renaming ${path} failed: ${errorMessage(error)}`);
     }
   }
 
-  /** Deletes a folder: its direct artifacts move to the root, nested folders stay. */
+  /** Deletes a folder with the folders in it: their artifacts move to the root. */
   private async deleteGroup(path: string) {
-    if (!(await confirm(this.plugin.app, `Delete the folder "${path}"? Its artifacts move to the root.`, "Delete"))) return;
+    const inside = (g: string) => g === path || g.startsWith(`${path}/`);
+    const nested = this.plugin.settings.groups.some((g) => g !== path && inside(g)) ? " and the folders in it" : "";
+    if (!(await confirm(this.plugin.app, `Delete the folder "${path}"${nested}? The artifacts move to the root.`, "Delete"))) return;
     try {
-      for (const meta of this.plugin.store.listArtifacts()) if (meta.group === path) await this.plugin.store.setGroup(meta, null);
-      this.plugin.settings.groups = this.plugin.settings.groups.filter((g) => g !== path);
+      for (const meta of this.plugin.store.listArtifacts()) if (inside(meta.group ?? "")) await this.plugin.store.setGroup(meta, null);
+      this.plugin.settings.groups = this.plugin.settings.groups.filter((g) => !inside(g));
       await this.plugin.saveSettings();
-      this.collapsed.delete(path);
+      this.collapsed = new Set([...this.collapsed].filter((g) => !inside(g)));
       await this.render();
     } catch (error) {
       this.plugin.notify(`Deleting ${path} failed: ${errorMessage(error)}`);
@@ -400,7 +403,7 @@ export class BrowserView extends ItemView {
       menu.addItem((item) => item.setTitle(group).setIcon("folder").onClick(() => void this.setGroup(meta, group)));
     }
     menu.addSeparator();
-    menu.addItem((item) => item.setTitle("New folder…").setIcon("folder-plus").onClick(() => void this.newGroup()));
+    menu.addItem((item) => item.setTitle("New folder…").setIcon("folder-plus").onClick(() => void this.newGroup(meta)));
     menu.showAtMouseEvent(event);
   }
 
