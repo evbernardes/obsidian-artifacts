@@ -128,9 +128,9 @@ pipeline:
     prompt: Check every control, figure and formula; fix what is broken; return the corrected page.
 ```
 
-A step flagged `html: true` (and always the last step) is sent the generation instructions instead of the plain-Markdown pipeline prompt, so a page can be built and then reviewed in a later step; the page saved is the one in the last step's reply. A page step whose reply is cut off at the token limit fails loudly instead of saving a page with a truncated script.
+A step flagged `html: true` (and always the last step) is sent the generation instructions instead of the plain-Markdown pipeline prompt, so a page can be built and then reviewed in a later step; the page saved is the one in the last step's reply. A step whose reply is cut off at the token limit fails instead of passing on half an answer.
 
-Each run keeps its files in a hidden `.run/<job-id>/` folder inside the artifact's folder: `run.json` records the steps and their status, and one `step-<n>-<name>.md` file per step holds the step's prompt and, once done, the model's reply under an **Output** heading. All step files appear when the run starts, so you can watch the build progress. Enable "show hidden files" in Obsidian's settings to see the `.run` folder. A failed or stopped run resumes where it left off: **Retry** skips the steps already done and continues from the failed one.
+Each run keeps its files in a hidden `.run/<job-id>/` folder inside the artifact's folder: `run.json` records the steps and their status, and one `step-<n>-<name>.md` file per step holds the step's prompt and, once done, the model's reply under an **Output** heading. A step that makes the page also keeps it as `step-<n>-<name>.html`. Obsidian does not show folders starting with a dot: open `.run` from your file manager. A failed or stopped run resumes where it left off: **Retry** skips the steps already done and continues from the failed one.
 
 The form's **Prompt** button shows the rendered prompt, and **Copy prompt** copies it for use elsewhere.
 

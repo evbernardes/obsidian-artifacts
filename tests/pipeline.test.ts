@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildStepMessages, newRunRecord, pageProblem, parseRunRecord, PIPELINE_STEP_SYSTEM, stepFileText, type RunRecord } from "../src/core/pipeline";
+import type { ChatMessage } from "../src/core/connection";
+import { buildStepMessages, newRunRecord, parseRunRecord, PIPELINE_STEP_SYSTEM, replyProblem, type RunIo, type RunRecord, runSteps, stepFileText, stepOutput } from "../src/core/pipeline";
 import type { PipelineStep } from "../src/core/template";
 
 const steps: PipelineStep[] = [
@@ -69,8 +70,12 @@ describe("stepFileText", () => {
     const text = stepFileText(steps[0], 0, "Generated from Reading list", "The page needs a search box.", "Let me think…");
     expect(text).toContain("## Thinking\n\nLet me think…\n");
     expect(text.indexOf("## Thinking")).toBeLessThan(text.indexOf("## Output"));
-    const marker = "\n## Output\n\n";
-    expect(text.slice(text.indexOf(marker) + marker.length).replace(/\n$/, "")).toBe("The page needs a search box.");
+    expect(stepOutput(text, steps[0])).toBe("The page needs a search box.");
+  });
+
+  it("finds the output when the thinking has an Output heading too, and says when there is none", () => {
+    expect(stepOutput(stepFileText(steps[0], 0, "req", "real", "draft:\n\n## Output\n\nnot this"), steps[0])).toBe("real");
+    expect(() => stepOutput(stepFileText(steps[0], 0, "req"), steps[0])).toThrow(/no Output section/);
   });
 
   it("omits the thinking section when there is none", () => {
@@ -79,24 +84,79 @@ describe("stepFileText", () => {
   });
 });
 
-describe("pageProblem", () => {
+describe("replyProblem", () => {
   const page = "<!DOCTYPE html><html></html>";
 
-  it("fails loudly when the reply was cut off at the token limit", () => {
-    expect(pageProblem("length", page, true)).toMatch(/cut off at the token limit/);
-    expect(pageProblem("length", page, false)).toMatch(/cut off at the token limit/);
-    expect(pageProblem("length", null, true)).toMatch(/cut off at the token limit/);
+  it("refuses any reply cut off at the token limit, a page or not", () => {
+    expect(replyProblem("length", page, true, true)).toMatch(/cut off at the token limit/);
+    expect(replyProblem("length", null, false, false)).toMatch(/cut off at the token limit/);
   });
 
   it("requires a whole page from the last step, and from any html step", () => {
-    expect(pageProblem("stop", null, true)).toBe("the last step must return the page");
-    expect(pageProblem("stop", "no html here", true)).toBe("the last step must return the page");
-    expect(pageProblem("stop", null, false)).toBe("an html step must return the page in one html block");
+    expect(replyProblem("stop", null, true, true)).toBe("the last step must return the page");
+    expect(replyProblem("stop", "no html here", true, true)).toBe("the last step must return the page");
+    expect(replyProblem("stop", null, true, false)).toBe("an html step must return the page in one html block");
   });
 
-  it("accepts a whole page", () => {
-    expect(pageProblem("stop", page, true)).toBeNull();
-    expect(pageProblem(null, page, false)).toBeNull();
+  it("accepts a whole page, and prose from the other steps", () => {
+    expect(replyProblem("stop", page, true, true)).toBeNull();
+    expect(replyProblem(null, null, false, false)).toBeNull();
+  });
+});
+
+/** A run over files in memory; each reply is a text, or an error to throw. */
+function harness(replies: (string | Error)[]) {
+  const files = new Map<string, string>();
+  const asked: ChatMessage[][] = [];
+  const io: RunIo = {
+    async ask(messages) {
+      asked.push(messages);
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return { content: reply ?? "", reasoning: "", finishReason: "stop", seconds: 1 };
+    },
+    read: async (file) => {
+      if (!files.has(file)) throw new Error(`${file} is missing`);
+      return files.get(file)!;
+    },
+    write: async (file, text) => void files.set(file, text),
+    save: async (run) => void files.set("run.json", JSON.stringify(run)),
+    check: () => {},
+  };
+  const saved = () => parseRunRecord(files.get("run.json")!);
+  return { files, asked, io, saved, replies };
+}
+
+describe("runSteps", () => {
+  const html = (body: string) => `<!DOCTYPE html>\n<html><body>${body}</body></html>`;
+  const start = () => newRunRecord({ id: "a", template: "T", source: "template", request: "r", connectionId: "c" }, steps);
+
+  it("resumes at the failed step with the earlier outputs, and clears the old error", async () => {
+    const h = harness(["needs a search box", new Error("no network")]);
+    await expect(runSteps(start(), "sys", "req", h.io)).rejects.toThrow("no network");
+    expect(h.saved()).toMatchObject({ current: 1, error: "Error: no network" });
+    expect(h.saved().steps.map((s) => s.status)).toEqual(["done", "failed", "pending"]);
+
+    h.replies.push("one column", html("x"));
+    expect(await runSteps(h.saved(), "sys", "req", h.io)).toBe(html("x"));
+    expect(h.asked).toHaveLength(4);
+    expect(h.asked[2][1].content).toContain("### Gather requirements\n\nneeds a search box");
+    expect(h.saved().error).toBeUndefined();
+    expect(h.saved().steps[1].error).toBeUndefined();
+  });
+
+  it("returns the page again when only saving the artifact had failed", async () => {
+    const h = harness(["a", "b", html("x")]);
+    await runSteps(start(), "sys", "req", h.io);
+    expect(await runSteps(h.saved(), "sys", "req", h.io)).toBe(html("x"));
+    expect(h.asked).toHaveLength(3);
+  });
+
+  it("fails a last step without a page, keeping its reply", async () => {
+    const h = harness(["a", "b", "Sorry, no."]);
+    await expect(runSteps(start(), "sys", "req", h.io)).rejects.toThrow("the last step must return the page");
+    expect(h.files.get(steps[2].file)).toContain("Sorry, no.");
+    expect(h.saved().current).toBe(2);
   });
 });
 

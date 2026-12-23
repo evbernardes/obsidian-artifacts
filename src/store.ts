@@ -338,7 +338,11 @@ export class Store {
 
   /** Writes v1.html and pushes the first version into the note's frontmatter. */
   async finishArtifact(folder: string, notePath: string, html: string, info: { request: string; connection?: string; model?: string; seconds?: number }): Promise<TFile> {
-    await this.app.vault.create(`${folder}/${versionFile(1)}`, html);
+    const path = `${folder}/${versionFile(1)}`;
+    // left by an earlier try that failed after writing it
+    const left = this.app.vault.getFileByPath(path);
+    if (left) await this.app.vault.modify(left, html);
+    else await this.app.vault.create(path, html);
     const note = this.app.vault.getFileByPath(notePath);
     if (!note) throw new Error(`${notePath} is missing`);
     const now = new Date().toISOString();
@@ -373,9 +377,10 @@ export class Store {
     await this.write(`${dir}/run.json`, JSON.stringify(record, null, 1));
   }
 
-  async readRunRecord(dir: string): Promise<RunRecord> {
+  /** Null when the run has no record yet. */
+  async readRunRecord(dir: string): Promise<RunRecord | null> {
     const path = `${dir}/run.json`;
-    if (!(await this.app.vault.adapter.exists(path))) throw new Error(`${path} is missing`);
+    if (!(await this.app.vault.adapter.exists(path))) return null;
     try {
       return parseRunRecord(await this.app.vault.adapter.read(path));
     } catch (error) {
@@ -383,11 +388,11 @@ export class Store {
     }
   }
 
-  async writeStepFile(dir: string, file: string, text: string): Promise<void> {
+  async writeRunFile(dir: string, file: string, text: string): Promise<void> {
     await this.write(`${dir}/${file}`, text);
   }
 
-  async readStepFile(dir: string, file: string): Promise<string> {
+  async readRunFile(dir: string, file: string): Promise<string> {
     return this.app.vault.adapter.read(`${dir}/${file}`);
   }
 

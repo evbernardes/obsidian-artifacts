@@ -2,11 +2,10 @@
 import { type EventRef, Events, normalizePath } from "obsidian";
 import type { ArtifactMeta } from "./core/artifact";
 import { buildChatMessages, type Draft, type Turn } from "./core/chat";
-import { AbortedError, chat, type ChatMessage, type ChatResult, effortOf } from "./core/connection";
+import { AbortedError, chat, type ChatMessage, effortOf } from "./core/connection";
 import { applyEdits, parseReply } from "./core/edits";
-import { extractHtml } from "./core/html";
 import { type JobKind, type JobRecord, markInterrupted, newJobId } from "./core/jobs";
-import { buildStepMessages, newRunRecord, pageProblem, stepFileText, type RunRecord } from "./core/pipeline";
+import { newRunRecord, runSteps, stepFileText } from "./core/pipeline";
 import type ArtifactsPlugin from "./main";
 import { preflight, type Ready } from "./ui/preflight";
 import { errorMessage, type HtmlReply, requestHtml } from "./ui/progress";
@@ -125,104 +124,41 @@ const runSummarize: JobHandler["run"] = async (plugin, job, ready, signal, onPro
 const runPipelineGenerate: JobHandler["run"] = async (plugin, job, ready, signal, onProgress, check) => {
   const { record } = job;
   const pipeline = record.pipeline!;
-  const runDir = plugin.store.runDir(pipeline.folder, record.id);
+  // read each time: the folder can be renamed meanwhile
+  const runDir = () => plugin.store.runDir(pipeline.folder, record.id);
 
   // The run record on disk is the source of truth; create it on the first run.
-  let run: RunRecord;
-  try {
-    run = await plugin.store.readRunRecord(runDir);
-  } catch {
-    const { template, source, request } = record.create!;
-    run = newRunRecord({ id: record.id, template, source, request, connectionId: record.connectionId }, pipeline.steps);
-    for (const [i, step] of run.steps.entries()) {
-      await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request));
-    }
-    await plugin.store.writeRunRecord(runDir, run);
+  let run = await plugin.store.readRunRecord(runDir());
+  if (!run) {
+    const { template, source, request, prompt } = record.create!;
+    run = newRunRecord({ id: record.id, template, source, request: prompt?.trim() || request, connectionId: record.connectionId }, pipeline.steps);
+    for (const [i, step] of run.steps.entries()) await plugin.store.writeRunFile(runDir(), step.file, stepFileText(step, i, run.request));
   }
 
-  const system = record.messages.find((m) => m.role === "system")?.content ?? "";
-  const requestPrompt = record.messages.find((m) => m.role === "user")?.content ?? "";
-
-  // Outputs of steps already done (on a resume): read them back from their files.
-  const outputs: string[] = [];
-  for (let j = 0; j < run.current; j++) {
-    const text = await plugin.store.readStepFile(runDir, run.steps[j].file);
-    const marker = "\n## Output\n\n";
-    const at = text.indexOf(marker);
-    outputs.push(at >= 0 ? text.slice(at + marker.length).replace(/\n$/, "") : "");
-  }
-
-  let totalSeconds = 0;
-  let html = "";
-
-  for (let i = run.current; i < run.steps.length; i++) {
-    check();
-    const step = run.steps[i];
-    step.status = "running";
-    run.current = i;
-    record.pipeline!.current = i;
-    await plugin.store.writeRunRecord(runDir, run);
-    job.note = `Step ${i + 1} of ${run.steps.length}: ${step.name}`;
-
-    const messages = buildStepMessages(system, requestPrompt, run.steps, outputs, i);
-    const started = Date.now();
-    let content: string;
-    let thinking = "";
-    let result: ChatResult;
-    try {
-      result = await chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress });
-      content = result.content;
-      thinking = result.reasoning;
-      totalSeconds += result.seconds;
-    } catch (error) {
-      step.status = "failed";
-      step.error = errorMessage(error);
-      step.seconds = (Date.now() - started) / 1000;
-      run.error = step.error;
-      await plugin.store.writeRunRecord(runDir, run);
-      throw error;
-    }
-    check();
-
-    const seconds = (Date.now() - started) / 1000;
-    // A page-producing step (flagged html, or the last one) whose reply was cut off or has no page fails loudly, never saves a broken page.
-    const last = i === run.steps.length - 1;
-    const pageStep = step.html || last;
-    const { html: page } = pageStep ? extractHtml(content) : { html: null };
-    const problem = pageStep ? pageProblem(result.finishReason, page, last) : null;
-    if (problem) {
-      step.status = "failed";
-      step.error = problem;
-      run.error = problem;
-      await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
-      await plugin.store.writeRunRecord(runDir, run);
-      throw new Error(problem);
-    }
-    if (last) html = page!;
-
-    step.status = "done";
-    step.seconds = Math.round(seconds);
-    if (result.usage) step.usage = result.usage;
-    if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
-    if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
-    outputs.push(content);
-
-    await plugin.store.writeStepFile(runDir, step.file, stepFileText(step, i, run.request, content, thinking));
-    run.current = i + 1;
-    record.pipeline!.current = i + 1;
-    await plugin.store.writeRunRecord(runDir, run);
-  }
-
-  run.finished = new Date().toISOString();
-  await plugin.store.writeRunRecord(runDir, run);
+  const message = (role: ChatMessage["role"]) => record.messages.find((m) => m.role === role)?.content ?? "";
+  const html = await runSteps(run, message("system"), message("user"), {
+    ask: (messages) => chat(ready.connection, ready.apiKey, messages, plugin.http(), { signal, onProgress }),
+    read: (file) => plugin.store.readRunFile(runDir(), file),
+    write: (file, text) => plugin.store.writeRunFile(runDir(), file, text),
+    async save(current) {
+      // a dismissed run's folder must not come back
+      if (!plugin.jobs.jobs.has(record.id)) return;
+      pipeline.current = current.current;
+      await plugin.store.writeRunRecord(runDir(), current);
+      await plugin.jobs.save(record);
+    },
+    check,
+  });
   check();
 
   const note = await plugin.store.finishArtifact(pipeline.folder, pipeline.notePath, html, {
     request: record.create!.request,
     connection: ready.connection.name,
     model: ready.connection.model,
-    seconds: totalSeconds,
+    seconds: run.steps.reduce((sum, s) => sum + (s.seconds ?? 0), 0),
   });
+  run.finished = new Date().toISOString();
+  await plugin.store.writeRunRecord(runDir(), run);
   plugin.jobReady(record.title, note.path);
 };
 
@@ -379,8 +315,11 @@ export class JobManager extends Events {
 
   renamed(oldPath: string, newPath: string) {
     for (const { record } of this.jobs.values()) {
-      if (record.target !== oldPath) continue;
-      record.target = newPath;
+      const { pipeline } = record;
+      if (record.target === oldPath) record.target = newPath;
+      else if (pipeline?.folder === oldPath) pipeline.folder = newPath;
+      else if (pipeline?.notePath === oldPath) pipeline.notePath = newPath;
+      else continue;
       void this.save(record);
     }
   }
@@ -441,7 +380,7 @@ export class JobManager extends Events {
     return `${this.folder}/${id}.json`;
   }
 
-  private save(record: JobRecord): Promise<void> {
+  save(record: JobRecord): Promise<void> {
     const text = JSON.stringify(record, null, 1);
     return this.io(`Saving the job "${record.title}"`, async () => {
       const { adapter } = this.plugin.app.vault;

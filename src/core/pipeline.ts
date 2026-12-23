@@ -1,5 +1,6 @@
 // A pipeline run: the record of a multi-step build, and the messages each step sends.
-import type { ChatMessage } from "./connection";
+import type { ChatMessage, ChatResult } from "./connection";
+import { extractHtml } from "./html";
 import type { PipelineStep } from "./template";
 
 export interface RunStep {
@@ -16,6 +17,8 @@ export interface RunStep {
   genSeconds?: number;
   /** Token counts of the step's call, when the API reports them. */
   usage?: { prompt: number; completion: number; reasoning: number };
+  /** The file holding the page as this step left it, when it made one. */
+  page?: string;
   error?: string;
 }
 
@@ -54,17 +57,27 @@ export function parseRunRecord(text: string): RunRecord {
   return record;
 }
 
-/** The step file as it lies on disk: header with the prompt and request, the model's thinking when there is one, then the output. Thinking stays above Output, so a resume reads only the output. */
+const OUTPUT = "\n## Output\n\n";
+
+/** The step file as it lies on disk: header with the prompt and request, the model's thinking when there is one, then the output. An "## Output" line above the output is made a deeper heading, so a resume finds the right one. */
 export function stepFileText(step: PipelineStep, index: number, request: string, output?: string, thinking?: string): string {
   const header = `# Step ${index + 1} · ${step.name}\n\n${step.prompt}\n\nRequest: ${request}\n`;
   const think = thinking ? `\n## Thinking\n\n${thinking}\n` : "";
-  return output === undefined ? `${header}${think}` : `${header}${think}\n## Output\n\n${output}\n`;
+  const above = `${header}${think}`.replace(/^## Output$/gm, "### Output");
+  return output === undefined ? above : `${above}${OUTPUT}${output}\n`;
 }
 
-/** Why a page-producing step's reply cannot be saved as the page; null when it can. A reply cut off at the token limit must fail loudly, not save a page whose script is truncated. */
-export function pageProblem(finishReason: string | null, page: string | null, isLast: boolean): string | null {
-  if (finishReason === "length") return "the reply was cut off at the token limit — raise Max tokens on the connection or make the page shorter";
-  if (!page || !/<html|<!doctype/i.test(page)) return isLast ? "the last step must return the page" : "an html step must return the page in one html block";
+/** The output kept in a step file; throws when there is none. */
+export function stepOutput(text: string, step: PipelineStep): string {
+  const at = text.indexOf(OUTPUT);
+  if (at < 0) throw new Error(`${step.file} has no Output section`);
+  return text.slice(at + OUTPUT.length).replace(/\n$/, "");
+}
+
+/** Why a step's reply cannot be used; null when it can. `page` is what a step that must return the page brought. */
+export function replyProblem(finishReason: string | null, page: string | null, needsPage: boolean, isLast: boolean): string | null {
+  if (finishReason === "length") return "the reply was cut off at the token limit — raise Max tokens on the connection or ask for less";
+  if (needsPage && (!page || !/<html|<!doctype/i.test(page))) return isLast ? "the last step must return the page" : "an html step must return the page in one html block";
   return null;
 }
 
@@ -90,4 +103,65 @@ export function buildStepMessages(system: string, requestPrompt: string, steps: 
     { role: "system", content: step.html || i === steps.length - 1 ? system : PIPELINE_STEP_SYSTEM },
     { role: "user", content: user },
   ];
+}
+
+/** What a run needs from outside: the model, its folder, and `check`, which throws once the run is no longer wanted. */
+export interface RunIo {
+  ask(messages: ChatMessage[]): Promise<ChatResult>;
+  read(file: string): Promise<string>;
+  write(file: string, text: string): Promise<void>;
+  save(run: RunRecord): Promise<void>;
+  check(): void;
+}
+
+/** Runs the steps left, saving each as it ends, so a later call resumes at the one that failed. Returns the page. */
+export async function runSteps(run: RunRecord, system: string, requestPrompt: string, io: RunIo): Promise<string> {
+  const outputs: string[] = [];
+  let page: string | null = null;
+  for (const step of run.steps.slice(0, run.current)) {
+    outputs.push(stepOutput(await io.read(step.file), step));
+    if (step.page) page = await io.read(step.page);
+  }
+
+  for (let i = run.current; i < run.steps.length; i++) {
+    io.check();
+    const step = run.steps[i];
+    const last = i === run.steps.length - 1;
+    const started = Date.now();
+    step.status = "running";
+    delete step.error;
+    delete run.error;
+    await io.save(run);
+    try {
+      const result = await io.ask(buildStepMessages(system, requestPrompt, run.steps, outputs, i));
+      io.check();
+      if (result.usage) step.usage = result.usage;
+      if (result.thinkSeconds !== undefined) step.thinkSeconds = Math.round(result.thinkSeconds * 10) / 10;
+      if (result.genSeconds !== undefined) step.genSeconds = Math.round(result.genSeconds * 10) / 10;
+      await io.write(step.file, stepFileText(step, i, run.request, result.content, result.reasoning));
+
+      const needsPage = last || !!step.html;
+      const made = needsPage ? extractHtml(result.content).html : null;
+      const problem = replyProblem(result.finishReason, made, needsPage, last);
+      if (problem) throw new Error(problem);
+      if (made) {
+        page = made;
+        step.page = step.file.replace(/\.md$/, ".html");
+        await io.write(step.page, made);
+      }
+      outputs.push(result.content);
+    } catch (error) {
+      step.status = "failed";
+      step.seconds = Math.round((Date.now() - started) / 1000);
+      step.error = run.error = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      await io.save(run);
+      throw error;
+    }
+    step.status = "done";
+    step.seconds = Math.round((Date.now() - started) / 1000);
+    run.current = i + 1;
+    await io.save(run);
+  }
+  if (!page) throw new Error("the run made no page");
+  return page;
 }
