@@ -61,6 +61,8 @@ export default class ArtifactsPlugin extends Plugin {
       },
     });
 
+    this.openLinksAsArtifacts();
+
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", (leaf) => {
         if (leaf?.view instanceof ArtifactView) this.lastArtifact = leaf.view.getState().path;
@@ -141,6 +143,23 @@ export default class ArtifactsPlugin extends Plugin {
     if (!leaf) return;
     if (!existing) await leaf.setViewState({ type: BROWSER_VIEW, active: true });
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** Links to an artifact's note open the artifact. Every link in Obsidian, in any view, goes through openLinkText. */
+  private openLinksAsArtifacts() {
+    const { workspace, metadataCache } = this.app;
+    const original = workspace.openLinkText;
+    const patched: typeof original = async (linktext, sourcePath, ...rest) => {
+      // a link to a heading or block is about the note's text
+      const note = linktext.includes("#") ? null : metadataCache.getFirstLinkpathDest(linktext, sourcePath);
+      const meta = note && this.store.getArtifact(note.path);
+      if (meta?.versions.length) await this.openArtifact(meta.path);
+      else await original.call(workspace, linktext, sourcePath, ...rest);
+    };
+    workspace.openLinkText = patched;
+    this.register(() => {
+      if (workspace.openLinkText === patched) workspace.openLinkText = original;
+    });
   }
 
   async openArtifact(path: string, chat = false, version = 0) {

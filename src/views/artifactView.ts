@@ -532,7 +532,10 @@ export class ArtifactView extends ItemView {
     }
     this.resetButton = icon("rotate-ccw", "Reset page state", () => void this.resetState(meta));
     this.updateReset();
-    icon("file-text", "Note", () => void this.app.workspace.openLinkText(meta.path, "", "split"));
+    icon("file-text", "Note", () => {
+      const note = this.app.vault.getFileByPath(meta.path);
+      if (note) void this.app.workspace.getLeaf("split").openFile(note);
+    });
     if (Platform.isDesktopApp && this.app.vault.adapter instanceof FileSystemAdapter && current) {
       const full = this.app.vault.adapter.getFullPath(`${meta.folder}/${current.file}`);
       icon("globe", "Open in browser", () => {
